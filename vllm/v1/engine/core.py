@@ -1177,7 +1177,7 @@ class EngineCoreProc(EngineCore):
             (EngineCoreRequestType.EXECUTOR_FAILED, b"")
         )
 
-        self.engine_index = engine_index
+        self.engine_index = engine_index # global index
         identity = self.engine_index.to_bytes(length=2, byteorder="little")
         self.engines_running = False
         self.shutdown_state = EngineShutdownState.RUNNING
@@ -1310,9 +1310,9 @@ class EngineCoreProc(EngineCore):
         handshake = self._perform_handshake(
             input_ctx,
             handshake_address,
-            identity,
-            is_local,
-            headless,
+            identity, # engine index
+            is_local, # true
+            headless, # False
             vllm_config,
             vllm_config.parallel_config,
         )
@@ -1554,6 +1554,7 @@ class EngineCoreProc(EngineCore):
 
             # Arm the wakeup callback only now that input_queue exists, so a
             # later signal can still wake an idle busy loop.
+            # 用以在触发的时候，给engine_core.input_queue塞一个任务
             signal_callback = SignalCallback(wakeup_engine)
 
             start_watch_dog(f"engine_{dp_rank}", vllm_config.watchdog_config, logger)
@@ -1632,7 +1633,7 @@ class EngineCoreProc(EngineCore):
             stats = SchedulerStats(
                 *counts, kv_cache_usage=self.scheduler.get_kv_cache_usage()
             )
-            self.output_queue.put_nowait((-1, EngineCoreOutputs(scheduler_stats=stats)))
+            self.output_queue.put_nowait((-1, EngineCoreOutputs(scheduler_stats=stats)))   # -1表示走coord socket
 
     def _process_input_queue(self):
         """Exits when an engine step needs to be performed."""

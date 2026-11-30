@@ -158,7 +158,7 @@ class MultiprocExecutor(Executor):
         self.rpc_broadcast_mq: MessageQueue | None = None
         scheduler_output_handle: Handle | None = None
         # Initialize worker and set up message queues for SchedulerOutputs
-        # and ModelRunnerOutputs
+        # and ModelRunnerOutputs 一个dp占据多个node的时候，只有leader node才会起服务
         if self.parallel_config.node_rank_within_dp == 0:
             # For leader node within each dp rank,
             # each dp will have its own leader multiproc executor.
@@ -203,13 +203,13 @@ class MultiprocExecutor(Executor):
             cpu_omp_manager = OMPProcessManager(self.vllm_config)
 
             def start_worker(local_rank: int) -> UnreadyWorkerProcHandle:
-                global_rank = global_start_rank + local_rank
+                global_rank = global_start_rank + local_rank   # 这也是仅仅相当于一个 dp 内部的 rank
                 with cpu_omp_manager.configure_omp_envs(
                     rank=global_rank, local_rank=local_rank
                 ):
                     return WorkerProc.make_worker_process(
                         vllm_config=self.vllm_config,
-                        local_rank=local_rank,
+                        local_rank=local_rank,               # 本机本dp的rank
                         rank=global_rank,
                         distributed_init_method=distributed_init_method,
                         input_shm_handle=scheduler_output_handle,

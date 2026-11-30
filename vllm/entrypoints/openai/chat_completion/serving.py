@@ -314,6 +314,28 @@ class OpenAIServingChat(GenerateBaseServing):
         if isinstance(result, ErrorResponse):
             return result
 
+        # conversation
+        # [
+        #     {"role": "user", "content": "Hello"}
+        # ]
+
+        # engine_inputs
+        # [
+        #     {
+        #         "type": "token",
+        #         "prompt_token_ids": [
+        #             151644, 8948, 198, 2610, 525, 1207, 4159, 151645, 198,
+        #             151644, 872, 198, 9707, 151645, 198,
+        #             151644, 77091, 198,
+        #         ],   # 具体 id 依 tokenizer 而定，这里只示意结构
+        #         "prompt": (
+        #             "<|im_start|>system\nYou are a helpful assistant.<|im_end|>\n"
+        #             "<|im_start|>user\nHello<|im_end|>\n"
+        #             "<|im_start|>assistant\n"
+        #         ),
+        #         "arrival_time": 1740000000.123,
+        #     }
+        # ]
         conversation, engine_inputs = result
 
         request_id = (
@@ -593,6 +615,7 @@ class OpenAIServingChat(GenerateBaseServing):
 
                     # NOTE num_choices defaults to 1 so this usually executes
                     # once per request
+                    # 第一个 role 帧必须为空
                     for i in range(num_choices):
                         choice_data = ChatCompletionResponseStreamChoice(
                             index=i,

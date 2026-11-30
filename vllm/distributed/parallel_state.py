@@ -1867,9 +1867,9 @@ def init_distributed_environment(
         parallel_config = config.parallel_config
         # adjust to take into account data parallelism
         # offset the rank by the data parallel rank
-        rank = parallel_config.data_parallel_rank * world_size + rank
+        rank = parallel_config.data_parallel_rank * world_size + rank   # 入参rank是在dp中的rank，这里转换为全局的rank
         # adjust the world size to take into account data parallelism
-        world_size = parallel_config.world_size_across_dp
+        world_size = parallel_config.world_size_across_dp               # world_size * dp
 
         # Use appropriate IP and port based on configuration
         if parallel_config.nnodes > 1:

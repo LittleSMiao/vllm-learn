@@ -691,7 +691,7 @@ class ModelConfig:
         if dict_overrides:
             self._apply_dict_overrides(hf_config, dict_overrides)
         self.hf_text_config = get_hf_text_config(self.hf_config)
-        self.model_arch_config = self.get_model_arch_config()
+        self.model_arch_config = self.get_model_arch_config()   # 获取一个 ModelArchConfig
         self.attention_chunk_size = getattr(
             self.hf_text_config, "attention_chunk_size", None
         )

@@ -644,7 +644,7 @@ class MPClient(EngineCoreClient):
             self.coordinator_input_address: str | None = None
             self.coordinator_output_address: str | None = None
             tensor_queue: Queue | None = None
-            if client_addresses:
+            if client_addresses:   # 在多个 api server的情况下会被设置
                 # Engines are managed externally to this client.
                 input_address = client_addresses["input_address"]
                 output_address = client_addresses["output_address"]

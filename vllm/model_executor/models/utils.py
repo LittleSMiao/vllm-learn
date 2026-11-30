@@ -270,10 +270,13 @@ class AutoWeightsLoader:
         )
 
         for prefix, group in itertools.groupby(weights_by_parts, key=lambda x: x[0][0]):
+            # prefix: "model"
+            # 第二个参数
             yield (
                 prefix,
                 # Because maxsplit=1 in weight_name.split(...),
                 # the length of `parts` must either be 1 or 2
+                # 这里的圆括号就是一个迭代器的含义
                 (
                     ("" if len(parts) == 1 else parts[1], weights_data)
                     for parts, weights_data in group
@@ -373,6 +376,7 @@ class AutoWeightsLoader:
             for stat_name in ("running_mean", "running_var", "num_batches_tracked"):
                 child_params[stat_name] = module_state_dict[stat_name]
 
+    # 一个非常妙的递归层次
     def _load_module(
         self,
         base_prefix: str,
@@ -399,6 +403,7 @@ class AutoWeightsLoader:
                         loaded_params,
                     )
 
+        # 当前对象的所有 Module 成员
         child_modules = dict(module.named_children())
         child_params = dict(module.named_parameters(recurse=False))
 
@@ -406,12 +411,13 @@ class AutoWeightsLoader:
         # that aren't registered as params, e.g., batchnorm statistics.
         self._add_loadable_non_param_tensors(module, child_params)
 
-        for child_prefix, child_weights in self._groupby_prefix(weights):
+        # 将 weights 进行分组，确保递归深度越深，weights越来越少
+        for child_prefix, child_weights in self._groupby_prefix(weights):   # 如果上面那个if else 进了，下面就不会进，因为weights会耗尽
             prefix = self._get_qualname(base_prefix, child_prefix)
 
             if child_prefix in child_modules:
-                yield from self._load_module(
-                    prefix, child_modules[child_prefix], child_weights
+                yield from self._load_module(  # 开始递归，这次递归的对象是子module，weights是子集，并且拆分了name
+                    prefix, child_modules[child_prefix], child_weights  # 此时已经从child_weights去掉了一个 prefix, prefix 和后续分割开了
                 )
             elif child_prefix in child_params:
                 if self._can_skip(prefix):

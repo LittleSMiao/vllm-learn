@@ -247,8 +247,8 @@ class CoreEngineProcManager:
     def __init__(
         self,
         local_engine_count: int,
-        start_index: int,
-        local_start_index: int,
+        start_index: int,               # dp_rank
+        local_start_index: int,         # 0
         vllm_config: VllmConfig,
         local_client: bool,
         handshake_address: str,
@@ -278,7 +278,7 @@ class CoreEngineProcManager:
         self.processes: list[BaseProcess] = []
         local_dp_ranks = []
         for index in range(local_engine_count):
-            local_index = local_start_index + index
+            local_index = local_start_index + index    # 本node的索引
             global_index = start_index + index
 
             # Start EngineCore in background process.
@@ -1210,10 +1210,17 @@ def launch_core_engines(
     addresses: EngineZmqAddresses,
 ) -> Iterator[CoreEngineLaunch]:
     """Launch engine and DP coordinator processes as needed."""
+    # 这个函数表示的是要 vllm 实例数量
+    # 在不同的模式中运行的次数不太一样
+    # internal dp 的情况下，全局一个vllm
     parallel_config = vllm_config.parallel_config
+    # 全局 DP 副本数 = 总共几个 EngineCore
     dp_size = parallel_config.data_parallel_size
+    # 本次 vlllm serve 要拉几个引擎进程
     local_engine_count = parallel_config.data_parallel_size_local
+    # 本机起始编号；非 None ⇒ offline 模式
     local_start_index = parallel_config.data_parallel_rank_local
+    # 本 vllm serve 进程代表哪个全局 DP 序号
     dp_rank = parallel_config.data_parallel_rank
     host = parallel_config.data_parallel_master_ip
     local_engines_only = parallel_config.local_engines_only
@@ -1346,12 +1353,13 @@ def launch_core_engines(
         handshake_local_only = False
 
     handshake_address = get_engine_client_zmq_addr(
-        handshake_local_only,
-        host,
-        parallel_config.data_parallel_rpc_port,
+        handshake_local_only,  # False，表示是个tcp
+        host,                  # 用户传入的
+        parallel_config.data_parallel_rpc_port,  # 用户传入的
     )
 
     if local_engines_only and dp_rank > 0:
+        # external/hybird LB
         assert not handshake_local_only
         local_handshake_address = get_open_zmq_ipc_path()
         client_handshake_address = local_handshake_address
@@ -1368,8 +1376,8 @@ def launch_core_engines(
                 vllm_config=vllm_config,
                 executor_class=executor_class,
                 log_stats=log_stats,
-                handshake_address=handshake_address,
-                client_handshake_address=client_handshake_address,
+                handshake_address=handshake_address,   # 第一次握手
+                client_handshake_address=client_handshake_address, # 第二次握手
                 local_client=True,
                 local_engine_count=local_engine_count,
                 start_index=dp_rank,

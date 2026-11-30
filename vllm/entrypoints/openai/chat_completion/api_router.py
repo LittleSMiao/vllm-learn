@@ -43,7 +43,7 @@ def batch_chat(request: Request) -> OpenAIServingChatBatch | None:
 @router.post(
     "/v1/chat/completions",
     dependencies=[Depends(validate_json_request)],
-    **json_or_sse_responses(
+    **json_or_sse_responses(   # 这个地方直接运行该函数，并将该函数返回的字典展开，一个非常聪明的写法
         ChatCompletionResponse,
         ChatCompletionStreamResponse,
         {
