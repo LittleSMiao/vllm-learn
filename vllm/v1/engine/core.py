@@ -664,7 +664,7 @@ class EngineCore:
         # or finished and not yet removed from the batch.
         if not self.scheduler.has_requests():
             return {}, False
-        scheduler_output = self.scheduler.schedule(self._should_throttle_prefills())
+        scheduler_output = self.scheduler.schedule(self._should_throttle_prefills())   # 这个地方可以控制是否可以做 prefill
         future = self.model_executor.execute_model(scheduler_output, non_block=True)
         grammar_output = self.scheduler.get_grammar_bitmask(scheduler_output)
         with (
@@ -2028,7 +2028,7 @@ class EngineCoreProc(EngineCore):
                             self.aborts_queue.put_nowait(request)
 
                     # Push to input queue for core busy loop.
-                    self.input_queue.put_nowait((request_type, request))
+                    self.input_queue.put_nowait((request_type, request)) # (request_type, (Request, request.current_wave))
 
     def process_output_sockets(
         self, output_paths: list[str], coord_output_path: str | None, engine_index: int
@@ -2335,7 +2335,7 @@ class DPEngineCoreProc(EngineCoreProc):
         self.dp_rank = dp_rank
         self.dp_size = dp_size
         dp_group, dp_store = parallel_config.stateless_init_dp_group(return_store=True)
-        self.dp_group, self.dp_store = dp_group, dp_store
+        self.dp_group, self.dp_store = dp_group, dp_store  # 创建出的进程组
 
     def shutdown(self):
         super().shutdown()
@@ -2370,7 +2370,7 @@ class DPEngineCoreProc(EngineCoreProc):
                 and self.scheduler.pause_state == PauseState.UNPAUSED
             ):
                 # Engines alone start waves: have the coordinator wake the others.
-                self.engines_running = True
+                self.engines_running = True       # 收到 ADD 请求，给 coordiator 发送一个 current_wave 请求，coordiator会给其他的engine 发START_DP_WAVE
                 self.output_queue.put_nowait(
                     (-1, EngineCoreOutputs(start_wave=self.current_wave))
                 )
@@ -2422,7 +2422,7 @@ class DPEngineCoreProc(EngineCoreProc):
                         "EngineCore starting idle loop for wave %d.",
                         new_wave,
                     )
-                    self.engines_running = True
+                    self.engines_running = True   # 在接受到以后设置为正在 running
         else:
             super()._handle_client_request(request_type, request)
 
@@ -2459,7 +2459,7 @@ class DPEngineCoreProc(EngineCoreProc):
         while self._handle_shutdown():
             # 1) Poll the input queue until there is work to do.
             was_running = self.engines_running
-            self._process_input_queue()
+            self._process_input_queue()    # 这个地方 has_work的话不会阻塞的
             # Publish request counts before and after GPU step to ensure freshness.
             self._maybe_publish_request_counts()
 
@@ -2482,14 +2482,14 @@ class DPEngineCoreProc(EngineCoreProc):
                 elif not state.commit_requested and state.is_ready_for_switch():
                     self.process_input_queue_block = True
 
-            executed = self._process_engine_step()
+            executed = self._process_engine_step()  # 模型走一个 step,exectuted 的标志是 scheduled token 大于0
             self._maybe_publish_request_counts()
 
             local_unfinished_reqs = self.scheduler.has_unfinished_requests()
-            if not executed:
+            if not executed:  # 这次 step 没有任何token被调度的话，可能的原因是 kv 不够，或者是不允许 prefill
                 if not local_unfinished_reqs and not self.engines_running:
                     # All engines are idle.
-                    continue
+                    continue # 所有rank是同步的
 
                 # Execute a dummy pass when no ready requests ran, unless the
                 # engine is sleeping.
@@ -2503,7 +2503,7 @@ class DPEngineCoreProc(EngineCoreProc):
                         )
 
             # 3) All-reduce operation to determine global unfinished reqs.
-            self.engines_running = self._has_global_unfinished_reqs(
+            self.engines_running = self._has_global_unfinished_reqs(    # step + 1，注意这个地方是具有周期性的
                 local_unfinished_reqs
             )
 
@@ -2521,10 +2521,10 @@ class DPEngineCoreProc(EngineCoreProc):
                         (
                             client_index,
                             EngineCoreOutputs(wave_complete=self.current_wave),
-                        )
+                        )  # dp_rank 0 发 wave_complete=current_wave
                     )
                 # Increment wave count and reset step counter.
-                self.current_wave += 1
+                self.current_wave += 1 # 所有rank都会执行
                 self.step_counter = 0
             elif (
                 not was_running

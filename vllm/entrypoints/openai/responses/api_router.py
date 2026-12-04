@@ -58,7 +58,7 @@ async def _convert_stream_to_sse_events(
 @with_cancellation
 @load_aware_call
 async def create_responses(request: ResponsesRequest, raw_request: Request):
-    handler = responses(raw_request)
+    handler = responses(raw_request)     # 取到 openai_serving_responses = OpenAIServingResponses
     if handler is None:
         raise NotImplementedError("The model does not support Responses API")
 

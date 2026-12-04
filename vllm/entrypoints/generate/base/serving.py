@@ -276,7 +276,7 @@ class GenerateBaseServing(BaseServing, BeamSearchOnlineMixin):
         kv_transfer_params = self.has_kv_connector and request.kv_transfer_params
         if not kv_transfer_params or not kv_transfer_params.get("do_remote_prefill"):
             return await awaitable
-
+        # 主要作用是在 PD 分离的场景下，D请求被拒绝后，主动向P节点发一个请求释放显存
         notify = True
         try:
             result = await awaitable

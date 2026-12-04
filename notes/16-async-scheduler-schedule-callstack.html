@@ -1,0 +1,1129 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="对照 vLLM V1 源码阅读 AsyncScheduler、EngineCore 批次队列、Worker 输入接续和输出回填。">
+<title>AsyncScheduler 异步调度 · vLLM 源码笔记</title>
+<style>
+  :root {
+    color-scheme: light;
+    --paper: #f6f6ef;
+    --surface: #fffefa;
+    --ink: #1b2b25;
+    --muted: #50615a;
+    --line: #d6ded4;
+    --green: #14634c;
+    --green-deep: #103c31;
+    --green-light: #e4f0e7;
+    --amber: #824414;
+    --amber-light: #fff2df;
+    --mono: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
+    --sans: "Instrument Sans", Inter, "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.7 var(--sans); }
+  a { color: var(--green); text-underline-offset: .23em; }
+  a:hover { color: var(--green-deep); }
+  :focus-visible { outline: 3px solid #267a62; outline-offset: 4px; }
+  [hidden] { display: none !important; }
+  code { font: .88em/1.5 var(--mono); overflow-wrap: anywhere; }
+  p, figure, dl, dd { margin: 0; }
+  h1, h2, h3 { margin: 0; line-height: 1.24; }
+  .wrap { width: min(100% - 64px, 1184px); margin-inline: auto; }
+  .sr-only, .skip:not(:focus) {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+  .skip:focus { position: absolute; z-index: 3; inset: 12px auto auto 12px; padding: 8px 12px; background: white; }
+
+  .masthead { border-bottom: 1px solid var(--line); }
+  .masthead-inner { min-height: 67px; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+  .brand { display: flex; align-items: center; gap: 12px; font-weight: 680; }
+  .brand-mark { border-radius: 8px; background: var(--green-deep); color: #f0faef; padding: 4px 8px; font: 700 15px/1.65 var(--mono); }
+  .version { font-size: .82rem; color: var(--muted); text-decoration: none; }
+  .version code { margin-left: 4px; font-size: .92em; color: var(--green); }
+  .version:hover { text-decoration: underline; }
+
+  .hero { display: grid; grid-template-columns: 1.02fr 1fr; align-items: center; gap: clamp(30px, 5vw, 76px); padding-block: 68px 57px; }
+  .hero-path { margin-bottom: 17px; color: var(--green); font: 500 .82rem/1.55 var(--mono); overflow-wrap: anywhere; }
+  h1 code { font-family: inherit; font-size: clamp(2.35rem, 5.4vw, 4.7rem); line-height: 1.04; letter-spacing: -.062em; }
+  h1 span { display: block; margin-top: 9px; font-size: clamp(1.38rem, 2.6vw, 2.16rem); letter-spacing: -.038em; }
+  .hero-copy { max-width: 31em; margin-top: 21px; color: var(--muted); }
+  .hero-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 20px; margin-top: 25px; }
+  .button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 43px; border: 1px solid var(--green-deep); border-radius: 8px; padding: 7px 15px; font: 650 .89rem/1.45 var(--sans); text-decoration: none; cursor: pointer; }
+  .primary { background: var(--green-deep); color: #fff; }
+  .primary:hover { background: var(--green); color: #fff; }
+  .secondary { background: var(--surface); color: var(--green-deep); border-color: var(--line); }
+  .secondary:hover { background: var(--green-light); }
+  .button:disabled { opacity: .58; cursor: default; }
+  .text-link { font-size: .89rem; font-weight: 640; }
+
+  .call-map { padding: 22px; border: 1px solid #255041; border-radius: 18px; background: #162f28; color: #eef8ed; }
+  .call-map figcaption { margin-bottom: 12px; color: #b7d6c5; font-size: .82rem; }
+  .call-map-list { list-style: none; margin: 0; padding: 0; }
+  .call-node { display: grid; grid-template-columns: minmax(0, .65fr) minmax(0, 1.5fr); align-items: center; gap: 8px 14px; padding: 11px 14px; border: 1px solid #446557; border-radius: 9px; background: #1f3a31; }
+  .call-map-list li:last-child .call-node { border-color: #719e87; background: #294a3d; }
+  .call-name code { font-size: .93rem; font-weight: 700; color: #f7fbf6; }
+  .call-methods code { display: block; color: #d7eadc; font-size: .74rem; line-height: 1.52; }
+  .connector { padding-left: 21px; color: #b7d6c5; font-size: .73rem; line-height: 1.92; }
+  .connector span { margin-right: 7px; color: #abdac0; }
+
+  .reading { display: grid; grid-template-columns: 186px minmax(0, 1fr); gap: clamp(28px, 4.3vw, 56px); border-top: 1px solid var(--line); padding-block: 35px 76px; }
+  .toc { align-self: start; position: sticky; top: 24px; max-height: calc(100vh - 48px); overflow: auto; }
+  .toc-title { color: var(--muted); font-size: .78rem; font-weight: 670; margin-bottom: 10px; }
+  .toc ul { list-style: none; padding: 0; margin: 0; }
+  .toc a { display: block; padding: 7px 11px; border-left: 2px solid var(--line); color: var(--muted); text-decoration: none; font-size: .89rem; }
+  .toc a:hover, .toc a[aria-current] { border-color: var(--green); background: var(--green-light); color: var(--green-deep); }
+  main { min-width: 0; }
+  main > section { scroll-margin-top: 24px; }
+  main > section + section { margin-top: 54px; padding-top: 33px; border-top: 1px solid var(--line); }
+  h2 { margin-bottom: 12px; font-size: clamp(1.5rem, 3vw, 2.1rem); letter-spacing: -.045em; }
+  h3 { font-size: 1.05rem; }
+  .intro { color: var(--muted); max-width: 65em; }
+  .intro + .panel, .intro + .flow, .intro + .terms { margin-top: 19px; }
+  .subsection { margin-top: 24px; }
+  .subsection h3 { margin-bottom: 7px; }
+  .subsection p + p:not(.sources) { margin-top: 8px; }
+  .sources { margin-top: 10px; font-size: .78rem; line-height: 1.6; }
+  .sources a { display: inline-block; margin-right: 10px; }
+  .compact { color: var(--muted); font-size: .88rem; line-height: 1.6; }
+  .panel { border: 1px solid var(--line); border-radius: 13px; background: var(--surface); }
+  .flow { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; padding: 0; list-style: none; }
+  .flow li { position: relative; padding: 15px 13px; border-top: 3px solid #7caa94; }
+  .flow li:last-child { border-top-color: var(--green); }
+  .flow li + li::before { position: absolute; top: 14px; left: -13px; color: var(--green); content: "→"; font: .95rem/1 var(--sans); }
+  .flow h3 { margin-bottom: 6px; font-size: .98rem; }
+  .flow .api { display: block; color: var(--green); margin-bottom: 8px; font: 500 .72rem/1.4 var(--mono); overflow-wrap: anywhere; }
+  .formula { margin-top: 17px; padding: 13px 16px; border-left: 3px solid #78a690; border-radius: 0 8px 8px 0; background: var(--green-light); }
+  .formula code { display: block; font-size: .83rem; color: var(--green-deep); }
+  .formula p { margin-top: 5px; }
+  .table-wrap { margin-block: 12px; overflow-x: auto; }
+  .reference-table { width: 100%; border-collapse: collapse; font-size: .88rem; line-height: 1.55; }
+  .reference-table th, .reference-table td { padding: 9px 12px; text-align: left; vertical-align: top; }
+  .reference-table thead { background: var(--green-light); color: var(--green-deep); }
+  .reference-table tbody th { color: var(--green-deep); font-weight: 650; }
+  .reference-table tbody tr + tr, .reference-table tbody tr:first-child { border-top: 1px solid var(--line); }
+  .reference-table .numeric { text-align: right; font-variant-numeric: tabular-nums; }
+  .walkthrough { margin: 9px 0 0; padding-left: 1.5em; }
+  .walkthrough > li + li { margin-top: 8px; }
+
+  .timeline { padding: 16px; }
+  .timeline-grid { display: grid; grid-template-columns: 112px repeat(4, minmax(0, 1fr)); gap: 7px; align-items: stretch; }
+  .time-label { color: var(--muted); padding: 0 6px; font: 500 .74rem/1.55 var(--mono); }
+  .lane { align-self: center; padding-inline: 6px; color: var(--muted); font-size: .78rem; }
+  .lane b { display: block; color: var(--ink); }
+  .event { padding: 9px 10px; border: 1px solid #cde0d4; border-radius: 8px; background: var(--green-light); font-size: .85rem; line-height: 1.42; }
+  .event code { display: block; margin-top: 3px; color: var(--green-deep); font-size: .73rem; }
+  .worker { grid-column: span 2; padding: 7px 10px; background: var(--amber-light); border-color: #ead8ba; color: var(--amber); }
+  .timeline figcaption { margin-top: 11px; }
+  .timeline-mobile { display: none; }
+
+  .terms { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); overflow: hidden; }
+  .terms div { padding: 13px 15px; }
+  .terms div:nth-child(odd) { border-right: 1px solid var(--line); }
+  .terms div:nth-child(n+3) { border-top: 1px solid var(--line); }
+  .terms dt { color: var(--green-deep); font-weight: 650; }
+  .terms dt code { font-size: .82rem; }
+  .terms dd { color: var(--muted); margin-top: 4px; font-size: .88rem; }
+  .hooks { margin-top: 16px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .hook { padding: 15px; }
+  .hook h3 { margin-bottom: 6px; }
+  .hook .hook-api { color: var(--green); }
+  pre { margin: 10px 0; overflow-x: auto; padding: 10px 12px; border-radius: 7px; background: #eef2eb; color: var(--green-deep); line-height: 1.45; }
+  pre code { font-size: .78rem; overflow-wrap: normal; }
+  .hook p + p:not(.sources) { margin-top: 7px; }
+
+  .lab { margin-top: 17px; overflow: hidden; }
+  .lab-controls { display: flex; flex-wrap: wrap; gap: 7px; padding: 13px 15px; border-bottom: 1px solid var(--line); background: #edf2ea; }
+  .scenario { padding-inline: 12px; min-height: 40px; }
+  .scenario[aria-pressed="true"] { background: var(--green-deep); color: white; border-color: var(--green-deep); }
+  .lab-body { padding: 17px 18px; }
+  .lab-assumptions { margin-bottom: 11px; }
+  .steps { position: relative; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; margin-bottom: 16px; }
+  .steps::before { position: absolute; inset: 11px 9% auto; content: ""; height: 2px; background: var(--line); }
+  .step-marker { z-index: 0; display: grid; justify-items: center; gap: 4px; min-width: 0; border: none; border-radius: 6px; padding: 3px 0; background: none; color: var(--muted); font: 550 .78rem/1.4 var(--sans); cursor: pointer; }
+  .step-marker::before { content: ""; width: 17px; height: 17px; border: 2px solid #86a698; border-radius: 50%; background: var(--surface); }
+  .step-marker:hover, .step-marker[aria-current="step"] { color: var(--green-deep); }
+  .step-marker[aria-current="step"] { font-weight: 730; }
+  .step-marker[aria-current="step"]::before { border-color: var(--green-deep); background: var(--green-deep); box-shadow: inset 0 0 0 3px var(--surface); }
+  .lab-explain { padding: 13px 14px; border-radius: 8px; background: #eff4ed; }
+  .lab-explain p { margin-top: 5px; }
+  .equation { display: block; margin-top: 7px; color: var(--green); }
+  .counts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 12px; font-variant-numeric: tabular-nums; }
+  .counts div { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
+  .counts dt { font-size: .74rem; line-height: 1.35; color: var(--muted); }
+  .counts dt code { font-weight: 700; color: var(--green-deep); }
+  .counts dd { font: 650 1.5rem/1.25 var(--mono); }
+  .counts .reservation { background: var(--amber-light); border-color: #ead8ba; }
+  .counts .reservation dt code { color: var(--amber); }
+  .token-view { margin-top: 13px; }
+  .tokens { display: flex; flex-wrap: wrap; gap: 5px; padding: 0; margin: 8px 0; list-style: none; }
+  .token { display: inline-flex; min-width: 35px; min-height: 31px; align-items: center; justify-content: center; border: 1px solid #cedfd2; border-radius: 6px; padding: 2px 5px; background: #e4f0e7; color: var(--green-deep); font: 600 .78rem/1 var(--mono); }
+  .token.pending { border-color: #c49869; border-style: dashed; background: var(--amber-light); color: var(--amber); }
+  .token.empty { background: var(--surface); border-color: var(--line); color: var(--muted); }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 13px; align-items: center; color: var(--muted); font-size: .75rem; }
+  .legend span { display: inline-flex; gap: 5px; align-items: center; }
+  .key.token { min-width: 12px; min-height: 12px; padding: 0; border-radius: 3px; }
+  .lab-footer { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 9px; margin-top: 13px; padding-top: 12px; border-top: 1px solid var(--line); }
+  .lab-buttons { display: flex; gap: 7px; }
+  .lab-note { margin-top: 9px; }
+
+  .branches { margin-top: 14px; }
+  details + details { margin-top: 7px; }
+  details > div { padding: 0 14px 12px; }
+  summary { padding: 10px 14px; color: var(--green-deep); font-size: .95rem; font-weight: 670; cursor: pointer; }
+  summary:hover { color: var(--green); }
+  details p + p:not(.sources) { margin-top: 7px; }
+
+  .source-list { list-style: none; margin: 15px 0 0; padding: 0; border-top: 1px solid var(--line); }
+  .source-list li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr); gap: 6px 14px; padding-block: 9px; border-bottom: 1px solid var(--line); font-size: .87rem; }
+  .source-list code { font-size: .83rem; }
+  .reading-links { margin-top: 13px; }
+
+  @media (max-width: 880px) {
+    .wrap { width: calc(100% - 40px); }
+    .hero { padding-block: 43px 35px; }
+    .reading { grid-template-columns: 1fr; gap: 21px; padding-top: 18px; }
+    .toc { position: static; max-height: none; overflow: visible; }
+    .toc ul { display: flex; flex-wrap: wrap; gap: 4px; }
+    .toc a { border-left: none; border-bottom: 2px solid var(--line); padding-block: 5px; }
+  }
+
+  @media (max-width: 650px) {
+    .wrap { width: calc(100% - 32px); }
+    .masthead-inner { min-height: 56px; }
+    .hero { grid-template-columns: 1fr; gap: 24px; padding-block: 32px 25px; }
+    .hero-copy { margin-top: 13px; }
+    .hero-actions { margin-top: 15px; }
+    .call-map { padding: 14px; border-radius: 13px; }
+    .call-node { padding: 9px 10px; }
+    .call-name code { font-size: .82rem; }
+    .call-methods code { font-size: .69rem; }
+    main > section + section { margin-top: 40px; padding-top: 24px; }
+    .flow { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .flow li:nth-child(3)::before { content: none; }
+    .timeline-grid { display: none; }
+    .timeline-mobile { display: grid; list-style: none; gap: 6px; padding: 0; margin: 0; }
+    .timeline-mobile li { border-left: 2px solid #86ac98; padding: 3px 0 3px 10px; font-size: .86rem; }
+    .timeline-mobile strong { display: block; color: var(--green-deep); }
+    .hooks { grid-template-columns: minmax(0, 1fr); }
+    .counts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .lab-body { padding: 13px; }
+    .source-list li { grid-template-columns: 1fr; gap: 0; }
+  }
+
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+  @media print {
+    body { background: white; font-size: 11pt; }
+    .wrap { width: 100%; }
+    .hero { padding: 14px 0; }
+    .hero-actions, .toc, .lab-controls, .lab-footer, .steps { display: none; }
+    .reading { display: block; padding-top: 16px; }
+    .call-map { background: white; border-color: #999; }
+    .call-map figcaption, .call-name code, .call-methods code, .connector, .connector span { color: black; }
+    .call-node, .call-map-list li:last-child .call-node { background: white; border-color: #999; }
+    .panel { break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+<a class="skip" href="#config">跳到正文</a>
+<header class="masthead">
+  <div class="wrap masthead-inner">
+    <div class="brand"><span class="brand-mark">vLLM</span><span>源码笔记</span></div>
+    <a class="version" href="#sources">源码版本 <code>59132476ae</code></a>
+  </div>
+</header>
+
+<div class="wrap">
+  <header class="hero">
+    <div>
+      <p class="hero-path">vllm/v1/core/sched/async_scheduler.py</p>
+      <h1><code>AsyncScheduler</code><span>异步调度如何运转</span></h1>
+      <p class="hero-copy">跟踪一个请求从入队、安排批次到回填 token 的全过程。对照批次队列和 Worker 的设备侧状态，理解下一轮 Decode 为什么能在上一轮结果回到 CPU 之前排定。</p>
+      <div class="hero-actions">
+        <a class="button primary" href="#lab">打开占位符演练 <span aria-hidden="true">↓</span></a>
+        <a class="text-link" href="#config">从配置和入口开始</a>
+      </div>
+    </div>
+    <figure class="call-map">
+      <figcaption>一次生成的主调用链</figcaption>
+      <ol class="call-map-list">
+        <li>
+          <div class="call-node">
+            <b class="call-name"><code>EngineCore</code></b>
+            <div class="call-methods"><code>run_busy_loop()</code><code>step_with_batch_queue()</code></div>
+          </div>
+        </li>
+        <li>
+          <div class="connector"><span aria-hidden="true">↓</span>组装 SchedulerOutput</div>
+          <div class="call-node">
+            <b class="call-name"><code>Scheduler</code></b>
+            <div class="call-methods"><code>schedule()</code><code>AsyncScheduler.<wbr>_update_after_schedule()</code></div>
+          </div>
+        </li>
+        <li>
+          <div class="connector"><span aria-hidden="true">↓</span>引擎提交前向和采样</div>
+          <div class="call-node">
+            <b class="call-name"><code>Worker</code></b>
+            <div class="call-methods"><code>execute_model()</code><code>sample_tokens()</code></div>
+          </div>
+        </li>
+        <li>
+          <div class="connector"><span aria-hidden="true">↓</span>引擎按批次顺序取回结果</div>
+          <div class="call-node">
+            <b class="call-name"><code>Scheduler</code></b>
+            <div class="call-methods"><code>update_from_output()</code><code>AsyncScheduler.<wbr>_update_request_with_output()</code></div>
+          </div>
+        </li>
+      </ol>
+    </figure>
+  </header>
+
+  <div class="reading">
+    <nav class="toc" aria-label="页内目录">
+      <p class="toc-title">阅读目录</p>
+      <ul>
+        <li><a href="#config">配置与启动</a></li>
+        <li><a href="#entry">入队与 busy loop</a></li>
+        <li><a href="#flow">逐段读 schedule()</a></li>
+        <li><a href="#timeline">批次队列与时序</a></li>
+        <li><a href="#hooks">Request 计数与回调</a></li>
+        <li><a href="#worker">Worker 如何接续 token</a></li>
+        <li><a href="#output">结果回填与交付</a></li>
+        <li><a href="#lab">占位符演练</a></li>
+        <li><a href="#branches">关键分支</a></li>
+        <li><a href="#debug">调试断点与测试</a></li>
+        <li><a href="#sources">源码索引</a></li>
+      </ul>
+    </nav>
+
+    <main>
+      <section id="config">
+        <h2>配置如何选出 AsyncScheduler</h2>
+        <p class="intro">本页以 V1 Engine 的普通自回归生成、单卡 <code>PP=1</code> 为主线。Model Runner V1 和 V2 都可以挂在 V1 Engine 下，选择结果看 <code>vllm_config.use_v2_model_runner</code>。遇到 PP、投机解码或结构化输出，再沿对应分支读。<span class="sources"> <a href="../vllm/config/vllm.py">config/vllm.py · 714–750</a></span></p>
+
+        <div class="subsection">
+          <h3>从命令行到调度器实例</h3>
+          <pre tabindex="0" aria-label="异步调度的配置调用链"><code>--async-scheduling / --no-async-scheduling
+    → EngineArgs.async_scheduling
+    → SchedulerConfig.async_scheduling
+    → VllmConfig.__post_init__() 解析自动值并检查兼容性
+    → EngineCore.__init__()
+        → scheduler_config.get_scheduler_cls()
+        → self.scheduler = Scheduler(...)  # 此处 Scheduler 是选中的类
+        → max_concurrent_batches → batch_queue → step_fn</code></pre>
+          <div class="table-wrap panel" tabindex="0" role="region" aria-label="async_scheduling 原始值与生效规则">
+            <table class="reference-table">
+              <thead><tr><th scope="col">配置原始值</th><th scope="col">初始化时的处理</th></tr></thead>
+              <tbody>
+                <tr><th scope="row"><code>None</code>（未传参数）</th><td>兼容的生成配置自动设为 <code>True</code>。Pooling、executor 不支持、ROCm DeepEP high-throughput DBO 或 Model Runner V1 的不兼容组合会自动设为 <code>False</code>。</td></tr>
+                <tr><th scope="row"><code>True</code></th><td>显式开启。executor 或组合不兼容时，配置初始化报 <code>ValueError</code>。Model Runner V1 的检查包括 PP、某些投机方法和 <code>disable_padded_drafter_batch=True</code>。</td></tr>
+                <tr><th scope="row"><code>False</code></th><td>保留关闭值。</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p>平台还可调整配置，例如 CPU 平台会将该字段设为 <code>False</code>。以 EngineCore 收到的生效值为准。没指定 <code>scheduler_cls</code> 时，<code>get_scheduler_cls()</code> 按此选择 <code>AsyncScheduler</code> 或 <code>Scheduler</code>。显式指定类时沿该类的继承关系读。</p>
+          <p><code>AsyncScheduler</code> 自己定义了构造函数和两个回调，<code>schedule()</code> 和 <code>update_from_output()</code> 都从父类继承。</p>
+          <p class="sources">
+            <a href="../vllm/engine/arg_utils.py">arg_utils.py · 1810–1812、2681</a>
+            <a href="../vllm/config/vllm.py">config/vllm.py · 1625–1702、2050</a>
+            <a href="../vllm/config/scheduler.py">config/scheduler.py · 211、231–256</a>
+            <a href="../vllm/platforms/cpu.py">platforms/cpu.py · 346–348</a>
+            <a href="../vllm/v1/engine/core.py">engine/core.py · 164–187</a>
+            <a href="../vllm/v1/core/sched/async_scheduler.py">async_scheduler.py · 14–80</a>
+          </p>
+        </div>
+
+        <div class="subsection">
+          <h3>启动时同时看三个值</h3>
+          <div class="table-wrap panel" tabindex="0" role="region" aria-label="调度配置、批次队列和投机解码的决定项">
+            <table class="reference-table">
+              <thead><tr><th scope="col">观察对象</th><th scope="col">代码中的判断</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">调度器实例</th><td><code>type(self.scheduler)</code> 反映当前使用的类。异步子类通过输出占位符让调度侧提前安排下一步。</td></tr>
+                <tr><th scope="row">EngineCore 的 step</th><td><code>max_concurrent_batches &gt; 1</code> 时 <code>step_fn</code> 绑定到 <code>step_with_batch_queue()</code>。异步 Model Runner V2 的容量为 <code>pp_size + 1</code>，异步 Model Runner V1 在 <code>PP=1</code> 时容量为 2，其余分支返回 <code>pp_size</code>。因此同步调度配合 <code>PP &gt; 1</code> 也能走批次队列。</td></tr>
+                <tr><th scope="row">投机解码</th><td><code>use_spec_decode = speculative_config is not None</code>。普通模型的 <code>speculative_config</code> 默认是 <code>None</code>，可通过参数或 Speculators 模型配置填入。异步调度下，普通 Decode 仍能为一次常规采样预留一个输出位置。</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="sources">
+            <a href="../vllm/config/vllm.py">config/vllm.py · 384、588–598</a>
+            <a href="../vllm/v1/engine/core.py">engine/core.py · 187–190、205–230</a>
+            <a href="../vllm/transformers_utils/config.py">transformers_utils/config.py · 799–859</a>
+          </p>
+        </div>
+      </section>
+
+      <section id="entry">
+        <h2>从请求入队跟到 busy loop</h2>
+        <p class="intro">从 server 的独立 EngineCore 进程开始跟，一个新请求先经过 I/O 线程，再由 busy loop 持有并更新调度器中的 <code>Request</code>。</p>
+        <pre tabindex="0" aria-label="从输入 socket 到 scheduler 的调用栈"><code>EngineCoreProc.process_input_sockets()           # 输入 I/O 线程
+    recv_multipart() → ADD → 解码 EngineCoreRequest
+    preprocess_add_request() → (Request, current_wave)
+    input_queue.put_nowait((ADD, (Request, current_wave)))
+
+EngineCoreProc.run_busy_loop()                   # EngineCore 主循环
+    _process_input_queue()
+        _handle_client_request(ADD, ...)
+            EngineCore.add_request()
+                Scheduler.add_request()
+                    _enqueue_waiting_request()   # 普通新请求进入 waiting
+                    self.requests[req_id] = request
+    _process_engine_step()
+        self.step_fn()
+        output_queue.put_nowait((client_index, EngineCoreOutputs))
+        post_step(model_executed)</code></pre>
+        <ol class="walkthrough">
+          <li>输入线程的 <code>preprocess_add_request()</code> 用 <code>Request.from_engine_core_request()</code> 创建运行时请求。带结构化输出的请求在这里发起 grammar 编译，后续由调度器检查编译是否就绪。</li>
+          <li><code>Scheduler.add_request()</code> 记录请求并放入等待队列。新请求第一次获得 token 预算、KV 槽位而进入 <code>RUNNING</code>，发生在后续 <code>schedule()</code> 的 WAITING 循环。</li>
+          <li><code>has_work()</code> 同时看 <code>engines_running</code>、<code>scheduler.has_requests()</code> 和 <code>batch_queue</code>。有积压批次时，主循环继续拉取结果，可用 <code>get_nowait()</code> 排空新输入。在空闲且 <code>process_input_queue_block</code> 为真时才对 <code>input_queue.get()</code> 作阻塞等待。</li>
+          <li><code>scheduler.has_requests()</code> 还覆盖待通知 Worker 的已结束请求和 connector 的待处理工作。因此可以看到 <code>has_requests()</code> 为真、当步 <code>total_num_scheduled_tokens == 0</code> 的组合。</li>
+        </ol>
+        <p class="sources">
+          <a href="../vllm/v1/engine/core.py">engine/core.py · 548、1116–1138、1599–1687、1742–1754、1980–2031</a>
+          <a href="../vllm/v1/core/sched/scheduler.py">scheduler.py · 2642–2648、2802–2833、2999–3024</a>
+        </p>
+      </section>
+
+      <section id="flow">
+        <h2>逐段读 Scheduler.schedule()</h2>
+        <p class="intro">每次调用先增加 <code>current_step</code>，再分配 token 和 KV 槽位。调度器用同一个进度模型推进请求，所以新请求的 Prefill、已经准入的 Prefill 块和 Decode 可以共用一个批次。</p>
+
+        <ol class="flow" aria-label="从请求入队到生成批次">
+          <li class="panel">
+            <h3>新请求入队</h3>
+            <code class="api">add_request()</code>
+            <p class="compact">注册请求并放入等待队列，留给后续调度循环处理。</p>
+          </li>
+          <li class="panel">
+            <h3>先看 RUNNING</h3>
+            <code class="api">schedule()</code>
+            <p class="compact">计算每个请求还需处理的 token，按预算裁剪并申请 KV 槽位。KV 块不足时可能触发抢占。</p>
+          </li>
+          <li class="panel">
+            <h3>再看 WAITING</h3>
+            <code class="api">schedule()</code>
+            <p class="compact">本轮未发生抢占时，可用剩余预算准入。先看持有 KV 的队列。命中前缀缓存时，从可复用的进度续算。</p>
+          </li>
+          <li class="panel">
+            <h3>组装批次</h3>
+            <code class="api">SchedulerOutput</code>
+            <p class="compact">记录新请求、已有请求、token 数、草稿和 KV 信息，调用调度后回调，再将批次返回给引擎。</p>
+          </li>
+        </ol>
+
+        <div class="subsection">
+          <h3>初始化本轮预算</h3>
+          <pre tabindex="0" aria-label="schedule 的两个 token 预算"><code>token_budget = self.max_num_scheduled_tokens
+input_budget = self.scheduler_config.max_num_batched_tokens
+draft_slots = spec.max_num_new_slots_for_drafting if spec is not None else 0
+
+# 每排入一个有计算任务的请求时
+token_budget -= num_new_tokens
+input_budget -= num_new_tokens + draft_slots</code></pre>
+          <p><code>max_num_scheduled_tokens</code> 未配置时取 <code>max_num_batched_tokens</code>。普通生成时 <code>draft_slots=0</code>。有投机配置时，部分方法还要在输入预算中为 drafter 留额外空间。这里的 <code>draft_slots</code> 是预算开销，本轮交给验证的草稿数取 <code>len(scheduled_spec_decode_tokens[req_id])</code>。</p>
+          <p class="sources"><a href="../vllm/v1/core/sched/scheduler.py">scheduler.py · 129–142、677–730、964–974</a></p>
+        </div>
+
+        <div class="subsection">
+          <h3>RUNNING 循环分配已准入请求</h3>
+          <div class="formula">
+            <code>RUNNING 需求 = num_tokens_with_spec + num_output_placeholders − num_computed_tokens</code>
+            <p class="compact"><code>num_tokens_with_spec</code> 是请求中已知的 token 数加草稿槽数。普通 Decode 遇到正在回传的上一轮输出时，<code>num_output_placeholders</code> 为下一轮提供可安排的输入位置。</p>
+          </div>
+          <ol class="walkthrough">
+            <li>先看输出长度的提前跳过条件、PP 的 <code>next_decode_eligible_step</code>、Prefill 节流和 encoder cache 可用性，再计算本轮需求。需求会被长 Prefill 阈值、两份剩余预算、模型长度以及 encoder、混合模型的限制裁剪。</li>
+            <li>若 <code>num_new_tokens == 0</code>，以 <code>continue</code> 看下一个请求。若 <code>allocate_slots()</code> 拿不到 KV 槽位，可能抢占请求再重试。接下来仍分配失败则退出 RUNNING 循环。</li>
+            <li>分配成功后记录 <code>req_to_new_blocks</code> 和 <code>num_scheduled_tokens</code>，扣预算。草稿槽只保留落在本轮输入范围内的前段，记录到 <code>scheduled_spec_decode_tokens</code>。随后把请求上的 <code>spec_token_ids</code> 清空，准备由调度后回调装入下一轮模板。</li>
+          </ol>
+          <pre tabindex="0" aria-label="RUNNING 输入裁剪与草稿槽公式"><code>N = num_new_tokens          # 实际排定的输入数
+C = num_computed_tokens     # 推进前，本批的起点
+T = num_tokens
+P = num_output_placeholders # 预记的旧输出
+本轮草稿输入数 = max(N + C - T - P, 0)</code></pre>
+          <p class="sources"><a href="../vllm/v1/core/sched/scheduler.py">scheduler.py · 771–835、869–993</a></p>
+        </div>
+
+        <div class="subsection">
+          <h3>WAITING 循环准入新请求和恢复请求</h3>
+          <ol class="walkthrough">
+            <li>当前轮没有抢占且调度器未处于 <code>PAUSED_ALL</code> 才进入。先查 <code>kv_holding_waiting</code>，处于 <code>UNPAUSED</code> 时也可读 <code>waiting</code>。准入还受 <code>max_num_active_reqs</code> 约束，暂停等新输入的 streaming 请求也占用一个 runner slot。</li>
+            <li>队首需要等 grammar、远端 KV 或旧批次结果时，按分支跳过并在本轮结束后放回队列。<code>request.num_computed_tokens == 0</code> 时查本地前缀缓存，配置 connector 时也查询外部命中。标准本地前缀缓存默认最多命中 <code>request.num_tokens - 1</code>，为生成 logits 留出计算位置。</li>
+            <li>普通计算路径从 <code>request.num_tokens - num_computed_tokens</code> 开始算需求。用总已知 token 数会覆盖抢占前已经交付的输出。根据 chunked prefill 设置和剩余预算分段。远端 KV 异步加载的路径会预留块并设为 <code>WAITING_FOR_REMOTE_KVS</code>，当前请求在这一步的前向输入为 0。</li>
+            <li>正常准入后，把请求移到 <code>running</code>，状态设为 <code>RUNNING</code>，把已命中的进度写入 <code>request.num_computed_tokens</code>。本轮新计算的输入数稍后才在 <code>_update_after_schedule()</code> 加上。</li>
+          </ol>
+          <p class="sources">
+            <a href="../vllm/v1/core/sched/scheduler.py">scheduler.py · 1017–1057、1077–1184、1249–1315、1462–1558</a>
+            <a href="../vllm/v1/core/kv_cache_manager.py">kv_cache_manager.py · 264–305、378–475</a>
+          </p>
+        </div>
+
+        <div class="subsection">
+          <h3>组装 SchedulerOutput 并保留本批的起点</h3>
+          <div class="table-wrap panel" tabindex="0" role="region" aria-label="SchedulerOutput 字段与读取方法">
+            <table class="reference-table">
+              <thead><tr><th scope="col">字段</th><th scope="col">含义</th></tr></thead>
+              <tbody>
+                <tr><th scope="row"><code>scheduled_new_reqs</code></th><td>给 Worker 初始化请求所需的 prompt、采样参数、块表和起始 <code>num_computed_tokens</code>。Model Runner V2 把恢复请求也放在这里，并携带包含历史输出的 <code>prefill_token_ids</code>。</td></tr>
+                <tr><th scope="row"><code>scheduled_cached_reqs</code></th><td>Worker 已有请求状态时传增量。<code>num_computed_tokens[i]</code> 是这批计算的起点，<code>num_output_tokens[i]</code> 包含调度前已有输出和待回填占位。<code>req_ids[i]</code> 提供对应关系。</td></tr>
+                <tr><th scope="row"><code>num_scheduled_tokens</code>、<code>total_num_scheduled_tokens</code></th><td>每个请求的本批输入长度，以及全批总和。这些长度也供 <code>update_from_output()</code> 扣减在途输入。</td></tr>
+                <tr><th scope="row"><code>scheduled_spec_decode_tokens</code>、<code>num_spec_tokens_to_schedule</code></th><td>前者描述本批验证的草稿槽，后者给本批完成后提出新草稿的数量。动态投机配置可根据本批的请求数选后者。</td></tr>
+                <tr><th scope="row"><code>finished_req_ids</code>、<code>preempted_req_ids</code> 和 connector 元数据</th><td>通知 Worker 清理或重建请求状态，并下发本轮 KV 等传输计划。</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p>批次数据和 connector 元数据组装好之后，父类调用 <code>self._update_after_schedule(scheduler_output)</code>，运行时分派到异步子类。此时请求上的计算进度才前移，批次仍持有前移前的起点。例如 A 已把 CPU 进度推到 4，B 要从 4 消费 1 个输入，B 发给 Worker 的起点是 4，而 B 的调度后回调会把 CPU 上的 <code>Request</code> 进度更新到 5。</p>
+          <p class="sources">
+            <a href="../vllm/v1/core/sched/output.py">output.py · 41–82、138–152、232–277</a>
+            <a href="../vllm/v1/core/sched/scheduler.py">scheduler.py · 1590–1729、1866–1913</a>
+          </p>
+        </div>
+      </section>
+
+      <section id="timeline">
+        <h2>CPU 调度与 GPU 执行如何重叠</h2>
+        <p class="intro">假设 <code>PP=1</code>、队列容量为 2，且前两轮都有可排的 token。第一次调用提交 A 后先返回，第二次调用先提交 B，再回收 A。只要后续还有工作，下一次就可以先提交批次 C，再回收 B。</p>
+
+        <figure class="timeline panel" aria-label="两个批次的异步提交时序">
+          <div class="timeline-grid">
+            <div></div>
+            <div class="time-label">t0</div><div class="time-label">t1</div><div class="time-label">t2</div><div class="time-label">t3</div>
+            <div class="lane"><b>EngineCore</b>CPU 侧</div>
+            <div class="event">提交 A，提前返回<code>[A]</code></div>
+            <div class="event">提交 B，队列填满<code>[B, A]</code></div>
+            <div class="event">取出最老的 A<code>[B]，future(A).result()</code></div>
+            <div class="event">把 A 的结果交给调度器<code>[B]，update_from_output(A)</code></div>
+            <div class="lane"><b>Worker</b>GPU 侧</div>
+            <div class="event worker">A · 前向、采样和设备到主机的拷贝</div>
+            <div class="event worker">B · 设备侧接续输入，再执行前向</div>
+          </div>
+          <ol class="timeline-mobile">
+            <li><strong>t0 · 提交 A</strong>Worker 开始执行 A。CPU 在队列未满时返回。</li>
+            <li><strong>t1 · 提交 B</strong>CPU 调度 B。Worker 按依赖执行。</li>
+            <li><strong>t2 · 取出 A</strong>CPU 调用 <code>future.result()</code>，在结果未就绪时等待。</li>
+            <li><strong>t3 · 回填 A</strong>CPU 用 <code>update_from_output()</code> 处理结果。</li>
+          </ol>
+          <figcaption class="compact">左侧是队列的新端。时间轴表示调用关系。B 消费 A 的采样结果时，仍然依赖 A 在设备上产出 token。可重叠的是 CPU 侧给 B 排位置、提交 GPU 工作，以及 A 的执行或输出搬运，实际重叠范围取决于依赖和 executor。</figcaption>
+        </figure>
+
+        <div class="subsection">
+          <h3>step_with_batch_queue() 按什么顺序做事</h3>
+          <ol class="walkthrough">
+            <li>函数入口断言 <code>len(batch_queue) &lt; batch_queue_size</code>。如果 <code>scheduler.has_requests()</code> 成立，先调用 <code>schedule()</code>，再将本轮 <code>SchedulerOutput</code> 交给 <code>execute_model(non_block=True)</code>。普通生成的 <code>model_executed</code> 取决于本轮新提交的 <code>total_num_scheduled_tokens &gt; 0</code>。</li>
+            <li>普通生成且有新输入时，计算 grammar mask，并以 <code>non_block=True</code> 提交 <code>sample_tokens()</code>。对 pooling 或零 token 批次，直接用 <code>exec_future</code> 作为结果来源。若 <code>pending_structured_output_tokens</code> 为真，先记下本批次以便稍后采样。</li>
+            <li>正常入队时执行 <code>appendleft((future, scheduler_output, exec_future))</code>。队列仍有容量且 <code>model_executed or self.scheduler.has_requests()</code> 时，返回 <code>(None, model_executed)</code>，把等待留给后续调用。</li>
+            <li>进入回收段后，<code>pop()</code> 取最老的三元组，用其中的 <code>future.result()</code> 取模型输出。这时传给 <code>update_from_output()</code> 的是三元组里的旧 <code>scheduler_output</code>，可能与当前调用刚排出的批次不同。若预期有模型输出却得到 <code>None</code>，引擎尝试从 <code>exec_model_fut.result()</code> 抛出前向异常。</li>
+            <li>回填旧批次后，再处理本次暂缓采样的批次。补齐 grammar 所需信息，提交 <code>sample_tokens()</code>，然后把它放入批次队列。</li>
+          </ol>
+          <div class="table-wrap panel" tabindex="0" role="region" aria-label="EngineCore step 的返回值和队列状态">
+            <table class="reference-table">
+              <thead><tr><th scope="col">调用</th><th scope="col">提交与回收</th><th scope="col">典型返回值</th><th scope="col">退出时队列</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">首次填充</th><td>提交 A，有空位，提前返回</td><td><code>(None, True)</code></td><td><code>[A]</code></td></tr>
+                <tr><th scope="row">填满后回收</th><td>提交 B，弹出 A 并回填</td><td><code>(A 的输出, True)</code></td><td><code>[B]</code></td></tr>
+                <tr><th scope="row">后续仍有工作</th><td>提交 C，弹出 B 并回填</td><td><code>(B 的输出, True)</code></td><td><code>[C]</code></td></tr>
+                <tr><th scope="row">只回收结果</th><td>调度器已无工作，弹出最后一个在途批次</td><td><code>(最后一批的输出, False)</code></td><td><code>[]</code></td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p>返回的布尔值描述<strong>本次新提交</strong>的计算，输出来自<strong>本次回收</strong>的批次。有输出和 <code>model_executed=False</code> 可以同时出现，例如本轮新批次是零 token，回收的却是上轮正常采样结果。</p>
+          <p class="sources"><a href="../vllm/v1/engine/core.py">engine/core.py · 698–812、1669–1687</a></p>
+        </div>
+
+        <div class="subsection">
+          <h3>没有队列时走 step()</h3>
+          <p><code>step()</code> 也用 <code>execute_model(non_block=True)</code> 提交前向，期间可准备 grammar mask。但它在同一次调用内等 <code>future.result()</code>。普通生成前向返回 <code>None</code> 时接着调用 <code>sample_tokens()</code>，再处理 abort 和回填这份批次。可把这条路径作为跟读异步版的参照。</p>
+          <p class="sources"><a href="../vllm/v1/engine/core.py">engine/core.py · 227–230、657–696</a></p>
+        </div>
+      </section>
+
+      <section id="hooks">
+        <h2>两处回调如何维护占位符</h2>
+        <p class="intro">同一个请求有输入进度、在途输入、已知输出和预计输出。断点前后可用下面的字段对照这几份状态。</p>
+
+        <dl class="terms panel">
+          <div><dt><code>T · num_tokens</code></dt><dd>请求已有的 token 数，普通生成时等于 prompt 长度加已回填的输出数。</dd></div>
+          <div><dt><code>C · num_computed_tokens</code></dt><dd>调度端记录的输入进度。可包含已命中的 KV、已完成的计算和刚排定的在途输入，遇到草稿拒绝等情况会回退。</dd></div>
+          <div><dt><code>P · num_output_placeholders</code></dt><dd>为已排定批次预记的输出数，等该批次回填时核销。普通生成一次采样预记 1，交给投机验证的草稿也有各自的预记位置。</dd></div>
+          <div><dt><code>S · len(spec_token_ids)</code></dt><dd>请求上给后续调度准备的草稿槽数。异步子类先用 <code>-1</code> 表长度，Worker 执行时使用实际草稿 ID。普通生成中为 0。</dd></div>
+          <div><dt><code>I · num_in_flight_tokens</code></dt><dd>已排定、但其批次结果尚未被 Scheduler 处理的输入数。回收一个批次就扣当批排定的输入数，分块 Prefill 返回空输出时也会变化。</dd></div>
+          <div><dt><code>num_stale_output_tokens</code></dt><dd>抢占时标记的旧批次份额。字段名带 output，实际按旧批次的输入数扣，初值来自 <code>I</code>。</dd></div>
+        </dl>
+
+        <div class="hooks">
+          <article class="hook panel">
+            <h3>批次排定后</h3>
+            <code class="hook-api">_update_after_schedule()</code>
+            <pre tabindex="0" aria-label="调度后计数公式"><code># 父类先推进输入进度
+C += N
+I += N
+is_prefill_chunk = C &lt; T + P
+
+# 异步子类只处理已排到采样位置的请求
+if not is_prefill_chunk:
+    pending |= use_structured_output and P &gt; 0
+    P += 基础采样数 + 本批草稿数
+    spec_token_ids = 下一批的草稿模板</code></pre>
+            <p class="compact">这里的 <code>N</code> 来自 <code>scheduler_output.num_scheduled_tokens[req_id]</code>。父类使用增加本轮输出占位前的 <code>P</code> 来判定当前是否仍在 Prefill。若输入还没消费到产生输出的位置，子类直接跳过。</p>
+            <p class="compact"><code>pending</code> 对应整个批次的 <code>pending_structured_output_tokens</code>。它检查的是前面批次的未回填输出。普通自回归的基础采样数为 1，子类以 <code>[-1] * scheduler_output.num_spec_tokens_to_schedule</code> 创建下一批的草稿模板。</p>
+            <p class="sources">
+              <a href="../vllm/v1/core/sched/scheduler.py">scheduler.py · 151–160、1789–1815</a>
+              <a href="../vllm/v1/core/sched/async_scheduler.py">async_scheduler.py · 25–57</a>
+            </p>
+          </article>
+          <article class="hook panel">
+            <h3>模型结果返回后</h3>
+            <code class="hook-api">_update_request_with_output()</code>
+            <pre tabindex="0" aria-label="普通自回归的模型输出回填顺序"><code>I -= N
+raw_count = len(Worker 返回的 token)
+
+# 非过期结果的草稿拒绝回滚
+C -= 被拒绝的草稿数
+P -= 被拒绝的草稿数
+
+# 先在父类追加 token 和检查 stop，再核销
+T += stop 裁剪后保留的 token 数
+P -= raw_count  # 非过期结果</code></pre>
+            <p class="compact"><code>I</code> 按输入数扣，<code>P</code> 按输出数扣。比如本批排了 4 个 prompt token，回填首个输出时 <code>I</code> 扣 4，<code>P</code> 扣 1。若一个 Prefill 块返回空列表，就只回收输入份额，跳过输出回调。</p>
+            <p class="compact">父类还会根据 stop 裁剪长度回退 <code>C</code>。子类在进入父类前记下原始返回长度，因此裁掉的输出位置也会被核销。回调开始时状态为 <code>RUNNING</code> 的请求会调用 <code>cache_blocks(request, C - P)</code>。</p>
+            <p class="sources">
+              <a href="../vllm/v1/core/sched/scheduler.py">scheduler.py · 2256–2348</a>
+              <a href="../vllm/v1/core/sched/async_scheduler.py">async_scheduler.py · 59–80</a>
+            </p>
+          </article>
+        </div>
+        <div class="formula">
+          <code>普通 Decode 中，调度前 T=4, C=4, P=1 ⇒ 还可安排 1 个输入</code>
+          <p class="compact">这个输入是 A 的采样 y1，下一批 B 会消费它。B 排定后 <code>C</code> 前移并为 y2 增加一个 <code>P</code>。A 回填 y1 时，<code>T</code> 增 1、<code>P</code> 减 1，因此本次回填不会改变 <code>T + P</code>。可在演练中观察这个交接。</p>
+        </div>
+        <p class="sources">
+          <a href="../vllm/v1/request.py">request.py · 161–184、271–304</a>
+          <a href="../vllm/v1/core/sched/scheduler.py">scheduler.py · 2677–2697</a>
+          <a href="../vllm/v1/core/kv_cache_manager.py">kv_cache_manager.py · 789–799</a>
+        </p>
+      </section>
+
+      <section id="worker">
+        <h2>Worker 从哪里拿到上一轮的 token</h2>
+        <p class="intro">回到同一个请求的 A、B 两批。Scheduler 安排 B 时只需要知道 B 的输入位置、长度和 KV 块。B 真正运行到准备输入时，Worker 再把 A 采样出的 y1 写入 B 的输入张量。于是 y1 同时有两条去向。</p>
+        <pre tabindex="0" aria-label="采样 token 的设备与主机路径"><code>Worker.sample_tokens(A) 产出设备侧 y1
+  ├─ 更新 Worker 的设备侧状态 → B 的 input_ids → B 的前向
+  └─ 启动 D2H 拷贝 → ModelRunnerOutput(A) → Scheduler.update_from_output(A)
+                                                    → Request 追加 y1</code></pre>
+
+        <div class="subsection">
+          <h3>从 EngineCore 跟入 executor</h3>
+          <p><code>Worker.execute_model()</code> 把批次交给 Model Runner。以有 token 的普通生成为例，runner 的前向阶段保存采样需要的 <code>execute_model_state</code> 并返回 <code>None</code>，随后同批的 <code>sample_tokens()</code> 取走该状态、应用可选的 grammar mask 并采样。批次队列主要跟踪采样结果的 Future，同时保留前向的 Future 供异常处理。</p>
+          <div class="table-wrap panel" tabindex="0" role="region" aria-label="单进程和多进程 executor 的提交与回收">
+            <table class="reference-table">
+              <thead><tr><th scope="col">executor</th><th scope="col">提交与取结果的位置</th></tr></thead>
+              <tbody>
+                <tr><th scope="row"><code>UniProcExecutor</code></th><td><code>collective_rpc()</code> 在调用线程通过 <code>run_method()</code> 直接进入 Worker。遇到 <code>AsyncModelRunnerOutput</code> 时用 <code>AsyncOutputFuture</code> 包装，回收批次时才由 <code>result()</code> 调用 <code>get_output()</code>。GPU 工作可以先入流，CPU 延后等待输出。</td></tr>
+                <tr><th scope="row"><code>MultiprocExecutor</code></th><td>把 RPC 发到 <code>rpc_broadcast_mq</code>，用 <code>FutureWrapper.result()</code> 按先后读取回复。启用异步调度时，Worker 主线程把输出交给 <code>async_output_queue</code>，后台线程执行 <code>get_output()</code> 并发送回复。</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="sources">
+            <a href="../vllm/v1/worker/gpu_worker.py">gpu_worker.py · 570–586、1321–1355</a>
+            <a href="../vllm/v1/executor/uniproc_executor.py">uniproc_executor.py · 32–48、90–142</a>
+            <a href="../vllm/v1/executor/multiproc_executor.py">multiproc_executor.py · 92–122、406–430、488–507、1098–1184</a>
+          </p>
+        </div>
+
+        <div class="subsection">
+          <h3>Model Runner V1 的接续路径</h3>
+          <ol class="walkthrough">
+            <li><code>sample_tokens()</code> 经 <code>_bookkeeping_sync()</code>，在普通异步生成时保留 <code>input_batch.prev_sampled_token_ids</code> 及 <code>prev_req_id_to_index</code>。Worker 的 CPU token 表也可能写入一格 <code>-1</code> 作本地记账。</li>
+            <li>下一批的 <code>_prepare_input_ids()</code> 用 <code>prev_positions</code> 找当前请求在上一批的位置。它按本批各请求的 query 长度算扁平化的输入位置，再用设备内 copy 或 <code>scatter_()</code> 将实际采样 ID 写入 <code>input_ids.gpu</code>。有草稿时，草稿位置由同一路径写入。</li>
+            <li>A 面向主机的输出由 <code>AsyncGPUModelRunnerOutput</code> 启动 D2H 拷贝。<code>get_output()</code> 等待 copy event，按请求形成 CPU 端的 <code>sampled_token_ids</code>。CPU 的 Python 列表交给调度器做回填。</li>
+          </ol>
+          <p class="sources"><a href="../vllm/v1/worker/gpu_model_runner.py">gpu_model_runner.py · 269–346、1740–1875、3434–3548、4233–4252、4270–4306、4499–4525</a></p>
+        </div>
+
+        <div class="subsection">
+          <h3>Model Runner V2 的接续路径</h3>
+          <ol class="walkthrough">
+            <li><code>sample_tokens()</code> 启动 <code>AsyncOutput</code> 的结果拷贝，并调用 <code>postprocess_sampled()</code>。设备侧 <code>post_update()</code> 把每个请求最后一个有效采样写入 <code>req_states.last_sampled_tokens</code>，并根据本批的 query 长度和拒绝数更新设备侧进度。</li>
+            <li>下一批 <code>prepare_inputs()</code> 先填 Prefill 输入及位置，再用 <code>combine_sampled_and_draft_tokens()</code> 从设备侧读 <code>last_sampled_tokens</code> 和 <code>draft_tokens</code> 填 Decode 输入。通过 <code>idx_mapping</code> 找到请求的持久状态槽位。</li>
+            <li><code>AsyncOutput.get_output()</code> 等待 <code>copy_event</code>，按每个请求的有效采样数量裁剪搬回的 token 列表，然后将 <code>ModelRunnerOutput</code> 交给 executor。普通生成只跟踪一枚 y1 就能同时验证两条路径。</li>
+          </ol>
+          <p class="sources">
+            <a href="../vllm/v1/worker/gpu/model_runner.py">gpu/model_runner.py · 1481–1516、1715–1743、2136–2185、2216–2277</a>
+            <a href="../vllm/v1/worker/gpu/input_batch.py">gpu/input_batch.py · 439–472、587–623</a>
+            <a href="../vllm/v1/worker/gpu/async_utils.py">gpu/async_utils.py · 116–185</a>
+          </p>
+        </div>
+      </section>
+
+      <section id="output">
+        <h2>回填一个批次时发生什么</h2>
+        <p class="intro">以 <code>batch_queue.pop()</code> 取出的 A 为准，用 A 的 <code>SchedulerOutput</code> 和 A 的 <code>ModelRunnerOutput</code> 对照调度器上此刻的活状态。较新的 B 可能已经推进了同一请求的计数。</p>
+        <ol class="walkthrough">
+          <li>EngineCore 先处理执行期间收到的 abort，再调用 <code>Scheduler.update_from_output()</code>。父类遍历 A 的 <code>num_scheduled_tokens</code>，按每个请求的输入数扣掉在途和相应的 stale 份额。已结束、已删除、KV 加载失败或应丢弃的 stale 结果走各自的跳过分支。</li>
+          <li>用 <code>model_runner_output.req_id_to_index[req_id]</code> 找 A 返回的那一行采样。投机验证时，普通自回归下，用 <code>max(len(generated_token_ids) - 1, 0)</code> 求接受数，再用本批草稿数减接受数得到拒绝数。对有效结果，先回退被拒草稿占用的 <code>C</code> 和 <code>P</code>。</li>
+          <li>有新 token 时调用 <code>_update_request_with_output()</code>。父类逐个 append 并检查 EOS、stop token 和长度等限制。异步子类按裁剪前长度扣除 <code>P</code>，并依据调用前的状态处理前缀缓存登记。之后父类把交付的 token 送入结构化输出状态机。</li>
+          <li>如果请求停止，处理完成状态或 streaming continuation，再更新所在队列。输出按 <code>client_index</code> 汇总为 <code>EngineCoreOutputs</code>。分块 Prefill 的非最终块会回收输入份额，通常没有该请求的输出 token。一个批次还可能只回传统计或完成通知。</li>
+          <li><code>_process_engine_step()</code> 将输出放入 <code>output_queue</code>，由 <code>process_output_sockets()</code> 发给 client。前端 <code>AsyncLLM</code> 的输出协程读取 <code>EngineCoreOutputs</code>，交给 <code>OutputProcessor</code> 处理。</li>
+        </ol>
+        <p class="sources">
+          <a href="../vllm/v1/engine/core.py">engine/core.py · 780–787、1669–1679、2067–2093</a>
+          <a href="../vllm/v1/core/sched/scheduler.py">scheduler.py · 2203–2472、2572–2609、2677–2697</a>
+          <a href="../vllm/v1/core/sched/utils.py">sched/utils.py · 98–140</a>
+          <a href="../vllm/v1/engine/async_llm.py">async_llm.py · 876–912</a>
+        </p>
+        <div class="subsection">
+          <h3>KV 缓存里会看到哪些不同的进度</h3>
+          <p>异步结果回调的 <code>cache_blocks(request, C - P)</code> 是前缀缓存登记入口。启用 prefix caching 时，coordinator 再按各 KV group 的约束处理可缓存块。另一个入口 <code>allocate_slots()</code> 在分配时也尝试登记，使用由 <code>request.num_tokens</code> 封顶的长度。</p>
+          <p>回收滑窗范围外的块时，<code>allocate_slots()</code> 传给 <code>remove_skipped_blocks()</code> 的是 <code>max(0, total_computed_tokens - I)</code>。在途输入可能还要读旧 KV，所以这里扣的是输入在途量 <code>I</code>。跟读时把它和输出回调里扣 <code>P</code> 的场合对应起来。</p>
+          <p class="sources">
+            <a href="../vllm/v1/core/sched/async_scheduler.py">async_scheduler.py · 62–79</a>
+            <a href="../vllm/v1/core/kv_cache_manager.py">kv_cache_manager.py · 548–566、609–623、789–799</a>
+            <a href="../vllm/v1/core/kv_cache_coordinator.py">kv_cache_coordinator.py · 354–376</a>
+            <a href="17-kv-cache-management.html">KV Cache 管理笔记</a>
+          </p>
+        </div>
+      </section>
+
+      <section id="lab">
+        <h2>逐步演练占位符</h2>
+        <p class="intro">每一步都展示 CPU 侧 <code>Request</code> 的计数。演练用单请求、两批容量、无前缀命中和无抢占来隔离这些状态变化。</p>
+        <div class="lab panel">
+          <div class="lab-controls" aria-label="演练场景" role="group" hidden>
+            <button type="button" class="button secondary scenario" data-scenario="decode" aria-pressed="true">普通生成</button>
+            <button type="button" class="button secondary scenario" data-scenario="spec" aria-pressed="false">投机解码</button>
+            <button type="button" class="button secondary scenario" data-scenario="prefill" aria-pressed="false">分块 Prefill</button>
+          </div>
+          <div class="lab-body">
+            <p id="lab-assumptions" class="compact lab-assumptions">Prompt 有 4 个 token，<code>max_tokens=2</code>，首个输出可以正常继续生成。</p>
+            <div id="steps" class="steps" role="group" aria-label="演练步骤" hidden></div>
+            <div class="lab-explain">
+              <h3 id="lab-title">请求入队</h3>
+              <p id="lab-description" class="compact">4 个 prompt token 已知，模型还未计算它们。这里的 y1、y2 表示接下来两轮的输出位置。</p>
+              <code id="lab-equation" class="equation">T = 4，C = 0，P = 0，S = 0</code>
+            </div>
+            <dl class="counts">
+              <div><dt><code>T</code> · 已知 token</dt><dd id="count-t">4</dd></div>
+              <div><dt><code>C</code> · 调度端输入进度</dt><dd id="count-c">0</dd></div>
+              <div class="reservation"><dt><code>P</code> · 输出占位</dt><dd id="count-p">0</dd></div>
+              <div><dt><code>I</code> · 在途输入</dt><dd id="count-i">0</dd></div>
+              <div><dt><code>S</code> · 后续可用草稿槽</dt><dd id="count-s">0</dd></div>
+              <div><dt><code>C − P</code> · 前缀缓存参数</dt><dd id="count-kv">0</dd></div>
+            </dl>
+            <div class="token-view">
+              <p class="compact">请求的 token 位置</p>
+              <ul id="token-strip" class="tokens" aria-label="已知和待回填的 token">
+                <li class="token" aria-label="p1，已知">p1</li>
+                <li class="token" aria-label="p2，已知">p2</li>
+                <li class="token" aria-label="p3，已知">p3</li>
+                <li class="token" aria-label="p4，已知">p4</li>
+                <li class="token empty" aria-label="y1，未预记">y1</li>
+                <li class="token empty" aria-label="y2，未预记">y2</li>
+              </ul>
+              <div class="legend" aria-hidden="true">
+                <span><i class="key token"></i>已知 ID</span>
+                <span><i class="key token pending"></i>待回填</span>
+                <span><i class="key token empty"></i>未预记</span>
+              </div>
+            </div>
+            <div class="lab-footer" hidden>
+              <span id="lab-progress" class="compact">第 1 / 5 步</span>
+              <div class="lab-buttons">
+                <button type="button" class="button secondary" id="previous">← 上一步</button>
+                <button type="button" class="button primary" id="next">下一步 →</button>
+              </div>
+            </div>
+            <p id="lab-announcement" class="sr-only" role="status"></p>
+            <noscript><p class="compact lab-note">启用 JavaScript 可使用切换和单步按钮。下面的表格记录了普通生成的各步数值。</p></noscript>
+          </div>
+        </div>
+        <p class="compact lab-note">绿格表示调度端已知的 ID，入队时的 prompt 也属于这一类。虚线格表示还挂在 <code>P</code> 上的预计输出。<code>C − P</code> 是当前算术值，只有走到相应的输出回调时才把它交给 <code>cache_blocks()</code>。</p>
+        <details class="panel branches">
+          <summary>普通生成的断点对照表</summary>
+          <div>
+            <p class="compact">A 消费 4 个 prompt token，B 消费 A 的 y1。<code>max_tokens=2</code> 时，A 回填后已能判断 B 返回即可达到上限，所以只需回收 B 的结果。</p>
+            <div class="table-wrap" tabindex="0" role="region" aria-label="普通生成的每步计数">
+              <table class="reference-table">
+                <thead><tr><th scope="col">观察位置</th><th scope="col" class="numeric">T</th><th scope="col" class="numeric">C</th><th scope="col" class="numeric">P</th><th scope="col" class="numeric">I</th><th scope="col">CPU 已知的输出</th></tr></thead>
+                <tbody>
+                  <tr><th scope="row">入队</th><td class="numeric">4</td><td class="numeric">0</td><td class="numeric">0</td><td class="numeric">0</td><td>空</td></tr>
+                  <tr><th scope="row">调度 A 后</th><td class="numeric">4</td><td class="numeric">4</td><td class="numeric">1</td><td class="numeric">4</td><td>空</td></tr>
+                  <tr><th scope="row">调度 B 后</th><td class="numeric">4</td><td class="numeric">5</td><td class="numeric">2</td><td class="numeric">5</td><td>空</td></tr>
+                  <tr><th scope="row">回填 A 后</th><td class="numeric">5</td><td class="numeric">5</td><td class="numeric">1</td><td class="numeric">1</td><td>y1</td></tr>
+                  <tr><th scope="row">回填 B 后</th><td class="numeric">6</td><td class="numeric">5</td><td class="numeric">0</td><td class="numeric">0</td><td>y1、y2</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p class="sources">
+              <a href="../vllm/v1/core/sched/scheduler.py">scheduler.py · 778–792、1789–1815、2256–2348</a>
+              <a href="../vllm/v1/core/sched/async_scheduler.py">async_scheduler.py · 25–80</a>
+            </p>
+          </div>
+        </details>
+      </section>
+
+      <section id="branches">
+        <h2>哪些分支会改变流程</h2>
+        <div class="branches">
+          <details class="panel" open>
+            <summary>结构化输出 · 为什么 B 的前向和采样分开</summary>
+            <div>
+              <p class="compact">首次准入时，<code>WAITING_FOR_STRUCTURED_OUTPUT_GRAMMAR</code> 要等 grammar 编译完成。后续 Decode 还要等已生成的 token 推进 grammar 状态。<code>has_structured_output_requests</code> 表示本批有需要 mask 的请求，<code>pending_structured_output_tokens</code> 表示本批做 mask 还缺前序 token。</p>
+              <ol class="walkthrough compact">
+                <li>调度 B 的异步回调在增加 B 的占位<strong>之前</strong>测试 <code>request.use_structured_output and P &gt; 0</code>。只要一个请求命中，整个 B 批次都延后采样。</li>
+                <li>引擎非阻塞地提交 B 的前向，先记下 <code>deferred_scheduler_output</code>，然后从队列弹出 A。</li>
+                <li>回填 A 时，<code>structured_output_manager.accept_tokens()</code> 用 A 真正交付的 token 推进语法状态。<code>check_for_draft_tokens</code> 为真时，引擎尝试取真实 draft IDs。拿到后，将 B 的草稿按 grammar 验证并用 <code>-1</code> 补到原长度。</li>
+                <li>现在调用 <code>get_grammar_bitmask(B)</code>，用 <code>sample_tokens(non_block=True)</code> 提交 B 的采样，将 B 的结果 Future 入队。</li>
+              </ol>
+              <p class="sources">
+                <a href="../vllm/v1/core/sched/async_scheduler.py">async_scheduler.py · 32–47</a>
+                <a href="../vllm/v1/engine/core.py">engine/core.py · 724–749、767–810</a>
+                <a href="../vllm/v1/core/sched/scheduler.py">scheduler.py · 1807–1812、2172–2201、2365–2376、2754–2789、3377–3389</a>
+              </p>
+            </div>
+          </details>
+          <details class="panel">
+            <summary>投机解码 · 跟踪本批验证和下一批草稿</summary>
+            <div>
+              <p class="compact">看 A 的 <code>scheduled_spec_decode_tokens</code>，确定 A 本批要验证几个草稿。再看 A 的 <code>num_spec_tokens_to_schedule</code>，确定 A 完成后为后续批准备几个草稿。动态投机配置下，两者可能不同。<code>AsyncScheduler</code> 给 A 的 <code>P</code> 加前一项的长度和基础采样数，再以后一项的长度更新请求上的模板。</p>
+              <p class="compact">同步调度的常规 draft 路径在 <code>post_step()</code> 取回真实草稿，调用 <code>update_draft_token_ids()</code> 写进请求。异步调度的常规路径由 Worker 直接接续草稿。结构化输出延后采样时，还会走上面所述的草稿回取，用于生成 grammar mask。</p>
+              <p class="sources">
+                <a href="../vllm/v1/core/sched/scheduler.py">scheduler.py · 977–993、1657–1662、2289–2307、2733–2752</a>
+                <a href="../vllm/v1/core/sched/async_scheduler.py">async_scheduler.py · 25–50</a>
+                <a href="../vllm/v1/engine/core.py">engine/core.py · 689–696、792–810</a>
+                <a href="18-eagle3-speculative-decoding.html">EAGLE3 投机解码笔记</a>
+              </p>
+            </div>
+          </details>
+          <details class="panel">
+            <summary>Prefill 节流 · 为什么有预算也会跳过一轮</summary>
+            <div>
+              <p class="compact"><code>--prefill-schedule-interval</code> 默认是 1。本地 cadence 用 <code>num_executed_steps</code>（只数排了 token 的步）和 <code>last_prefill_step</code> 比较，DP 协调路径则由 <code>DPEngineCoreProc._should_throttle_prefills()</code> 按 <code>step_counter % prefill_schedule_interval</code> 传入节流信号。</p>
+              <p class="compact">Scheduler 在有 Decode 可运行且还未达到 Prefill 容量瓶颈时应用节流。<code>defer_prefills</code> 会跳过 RUNNING 中的非最终分块请求，也会在 WAITING 阶段挡住仍留有多于一个 token 要计算的本地 Prefill。已命中到只剩一个输入的位置可以通过该闸门。</p>
+              <p class="sources">
+                <a href="../vllm/config/scheduler.py">config/scheduler.py · 203–209</a>
+                <a href="../vllm/v1/core/sched/scheduler.py">scheduler.py · 380–410、726–769、800–804、1249–1256、1560–1577</a>
+                <a href="../vllm/v1/engine/core.py">engine/core.py · 652–655、2446–2453、2545–2563</a>
+              </p>
+            </div>
+          </details>
+          <details class="panel">
+            <summary>停止条件 · 只保留有效输出，按原长度核销</summary>
+            <div>
+              <p class="compact">若 Worker 返回 3 个 token，而第 2 个触发停止，父类只保留前 2 个，并对非过期结果将 <code>C</code> 回退 1。子类用裁剪前记录的长度 3 从 <code>P</code> 扣除，三个返回位置都完成核销。</p>
+              <p class="compact"><code>RUNNING</code> 循环还有一个保守的长度判断。若 <code>P &gt; 0</code> 且 <code>C + 2 − P ≥ num_prompt_tokens + max_tokens</code>，现有批次已经足以达到长度上限。这时跳过安排下一批，留待已有批次回填并调用 <code>check_stop()</code>。对上下文长度的限制则发生在裁剪 <code>num_new_tokens</code> 时，普通自回归会留一个位置给采样输出。</p>
+              <p class="compact">调试字符串 <code>stop</code> 时，还要跟到前端的 <code>OutputProcessor</code>。它反解码后识别 stop string，<code>AsyncLLM</code> 会按需要向 EngineCore 发 abort。引擎也可能在前一批碰到 EOS 前已经提交后续批次，回收时会跳过已结束请求的输出。</p>
+              <p class="compact">I/O 线程把 <code>ABORT</code> 同时送到 <code>input_queue</code> 和 <code>aborts_queue</code>。前者保持与 <code>ADD</code> 的消息顺序，后者让主循环在回收批次时提前处理执行期间收到的中止。调试请求提前消失时，可先看 <code>_process_aborts_queue()</code>。</p>
+              <p class="sources">
+                <a href="../vllm/v1/core/sched/scheduler.py">scheduler.py · 778–792、828–835、2270–2278、2677–2697</a>
+                <a href="../vllm/v1/core/sched/utils.py">sched/utils.py · 98–140</a>
+                <a href="../vllm/v1/core/sched/async_scheduler.py">async_scheduler.py · 62–74</a>
+                <a href="../vllm/v1/engine/output_processor.py">output_processor.py · 823–833</a>
+                <a href="../vllm/v1/engine/async_llm.py">async_llm.py · 918–922</a>
+                <a href="../vllm/v1/engine/core.py">engine/core.py · 780–822、2023–2031</a>
+              </p>
+            </div>
+          </details>
+          <details class="panel">
+            <summary>抢占 · 旧批次返回时沿用过期标记</summary>
+            <div>
+              <p class="compact"><code>_preempt_request()</code> 清零 <code>C</code>、<code>P</code> 并移除草稿，把请求以 <code>PREEMPTED</code> 放回队首。旧批次留在 EngineCore 的队列中，<code>num_stale_output_tokens = I</code> 记下它们的输入份额。旧批次返回时按输入数扣 <code>I</code> 和 stale 份额。</p>
+              <p class="compact">常规抢占会先等可交付的旧批次结清，避免恢复时重复采样同一位置。旧采样可以追加到请求，但跳过旧批次的计算进度回退和占位核销。例如已知 4 个 prompt 和 y1 的请求，旧批次 A 消费 y1 并采样 y2，在无前缀命中的情况下会经过下面这些状态。</p>
+              <div class="table-wrap" tabindex="0" role="region" aria-label="抢占与回收旧批次时的计数">
+                <table class="reference-table">
+                  <thead><tr><th scope="col">观察位置</th><th scope="col" class="numeric">T</th><th scope="col" class="numeric">C</th><th scope="col" class="numeric">P</th><th scope="col" class="numeric">I</th><th scope="col" class="numeric">stale</th></tr></thead>
+                  <tbody>
+                    <tr><th scope="row">A 排定</th><td class="numeric">5</td><td class="numeric">5</td><td class="numeric">1</td><td class="numeric">1</td><td class="numeric">0</td></tr>
+                    <tr><th scope="row">发生抢占</th><td class="numeric">5</td><td class="numeric">0</td><td class="numeric">0</td><td class="numeric">1</td><td class="numeric">1</td></tr>
+                    <tr><th scope="row">交付旧 A 的 y2</th><td class="numeric">6</td><td class="numeric">0</td><td class="numeric">0</td><td class="numeric">0</td><td class="numeric">0</td></tr>
+                    <tr><th scope="row">恢复并排定 6 个已知输入</th><td class="numeric">6</td><td class="numeric">6</td><td class="numeric">1</td><td class="numeric">6</td><td class="numeric">0</td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <p class="compact"><code>drop_stale_output=True</code> 时，旧批次仍结清在途份额，输出直接丢弃，恢复请求可以重新采样。重置前缀缓存并抢占运行中请求，以及需要交付 KV 的 connector 抢占，都有这个分支。</p>
+              <p class="compact">带消费侧 KV connector 且允许多个在途批次时，块释放还受 <code>last_sched_seq</code> 和 <code>processed_step_seq</code> 约束。调度器等相关 GPU 写入对应的批次被回收，再把延迟释放的块归还池中。</p>
+              <p class="sources">
+                <a href="../vllm/v1/core/sched/scheduler.py">scheduler.py · 187–195、950–955、1052–1057、1744–1787、2221–2225、2256–2307、2945–2987、3036–3052</a>
+                <a href="../tests/v1/core/test_async_scheduler.py">test_async_scheduler.py · 539–669、697–766</a>
+              </p>
+            </div>
+          </details>
+          <details class="panel">
+            <summary>流水线并行 · Model Runner V2 的 Decode 间隔</summary>
+            <div>
+              <p class="compact">Model Runner V2 的异步回调对排到采样位置的请求写入 <code>next_decode_eligible_step = current_step + decode_stagger</code>。默认间隔是 <code>pp_size</code>，用来对齐 Worker 广播采样结果的槽位节奏。例如 PP=3，第 10 步排过的请求最早第 13 步能再次通过资格检查。XPU 关闭 PP microbatch 时，间隔设为 1。</p>
+              <p class="compact">这里的 <code>current_step</code> 数 <code>schedule()</code> 调用，空批也计入。看 Worker 时，最后一级负责采样，其他 PP rank 从 <code>pp_handler.receive()</code> 接续。Model Runner V2 的异步队列容量为 <code>pp_size + 1</code>。</p>
+              <p class="sources">
+                <a href="../vllm/v1/core/sched/async_scheduler.py">async_scheduler.py · 19–23、52–57</a>
+                <a href="../vllm/v1/core/sched/scheduler.py">scheduler.py · 407–410、677–678、794–798</a>
+                <a href="../vllm/v1/worker/gpu/model_runner.py">gpu/model_runner.py · 2155–2185</a>
+                <a href="../vllm/v1/worker/gpu/pp_utils.py">gpu/pp_utils.py · 189–247</a>
+              </p>
+            </div>
+          </details>
+          <details class="panel">
+            <summary>数据并行 · model_executed 为 False 时的 dummy pass</summary>
+            <div>
+              <p class="compact"><code>DPEngineCoreProc.run_busy_loop()</code> 调用同一个 <code>_process_engine_step()</code>。某一 rank 本轮没有新排的本地计算，但所在 wave 仍活跃或仍有本地未完成请求时，该 rank 可能执行 <code>execute_dummy_batch()</code> 以维持分布式步进，即使这轮回填了较早批次的实际输出。</p>
+              <p class="compact"><code>_has_global_unfinished_reqs()</code> 推进 DP 的 <code>step_counter</code>，在 step 1 和同步间隔上同步 DP 状态。跟到这里时，可以分别看 DP 的 <code>step_counter</code>、Scheduler 的 <code>current_step</code> 和只数非空批次的 <code>num_executed_steps</code> 在哪里更新。</p>
+              <p class="sources">
+                <a href="../vllm/v1/engine/core.py">engine/core.py · 2456–2528、2545–2563</a>
+                <a href="../vllm/v1/core/sched/scheduler.py">scheduler.py · 677–678、1566–1577</a>
+              </p>
+            </div>
+          </details>
+        </div>
+      </section>
+
+      <section id="debug">
+        <h2>用断点复现一次 A → B → 回填 A</h2>
+        <p class="intro">用单个普通文本请求和 <code>max_tokens=2</code>。启动后先在 EngineCore 查看调度器实例、<code>step_fn</code> 和队列容量，再选一个 <code>req_id</code> 始终跟同一条请求。使用多进程服务时，调度断点在 EngineCore 进程，Worker 输入断点所在进程取决于 executor。</p>
+        <div class="table-wrap panel" tabindex="0" role="region" aria-label="调度调试断点与预期观察">
+          <table class="reference-table">
+            <thead><tr><th scope="col">断点</th><th scope="col">观察什么</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">EngineCore 初始化和入队</th><td>检查 <code>type(self.scheduler).__name__</code>、<code>self.step_fn.__name__</code> 和 <code>self.batch_queue_size</code>。在 <code>Scheduler.add_request()</code> 记下请求 ID。 <a href="../vllm/v1/engine/core.py">core.py · 164、205、227</a> · <a href="../vllm/v1/core/sched/scheduler.py">scheduler.py · 2802</a></td></tr>
+              <tr><th scope="row">父类 <code>schedule()</code></th><td>A 首次从 WAITING 准入。B 在 RUNNING 阶段算出一个待消费的输入。对照本批的 <code>num_scheduled_tokens[req_id]</code> 和组装批次时记录的计算起点。 <a href="../vllm/v1/core/sched/scheduler.py">scheduler.py · 817、1495、1673</a></td></tr>
+              <tr><th scope="row">异步 <code>_update_after_schedule()</code></th><td>在 <code>super()</code> 前后各看一次 <code>C</code> 和 <code>I</code>。再看 <code>is_prefill_chunk</code> 和 <code>P</code>，确认当前这批是否会产出 token。 <a href="../vllm/v1/core/sched/async_scheduler.py">async_scheduler.py · 25–50</a></td></tr>
+              <tr><th scope="row">EngineCore 入队和出队</th><td>在 <code>appendleft()</code> 后观察队列变为 <code>[B, A]</code>，到 <code>pop()</code> 后应剩 <code>[B]</code>。检查弹出的 <code>scheduler_output</code> 是否记录的是 A 的输入长度。 <a href="../vllm/v1/engine/core.py">core.py · 753、768、783</a></td></tr>
+              <tr><th scope="row">Worker 准备 B 的输入</th><td>V1 看 <code>prev_positions</code> 和 <code>prev_sampled_token_ids</code>，V2 看 <code>idx_mapping</code> 和 <code>req_states.last_sampled_tokens</code>。先用 shape 和索引跟踪，观察期间调用 <code>.tolist()</code> 读取设备张量会引入同步。 <a href="../vllm/v1/worker/gpu_model_runner.py">gpu_model_runner.py · 1740</a> · <a href="../vllm/v1/worker/gpu/model_runner.py">gpu/model_runner.py · 1505</a></td></tr>
+              <tr><th scope="row">回填 A</th><td>按 <code>req_id_to_index</code> 找采样列表，父类用 A 的输入长度扣 <code>I</code>。子类核销 A 的 <code>P</code> 后，<code>Request.output_token_ids</code> 已有 y1，B 的占位仍保留。 <a href="../vllm/v1/core/sched/scheduler.py">scheduler.py · 2256、2284</a> · <a href="../vllm/v1/core/sched/async_scheduler.py">async_scheduler.py · 59</a></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="subsection">
+          <h3>从现有单测读调度状态</h3>
+          <p><code>test_async_scheduler.py</code> 构造 <code>SchedulerOutput</code> 并用模拟的 <code>ModelRunnerOutput</code> 回填。这个入口适合检查 Scheduler 的计数和状态变化，Worker 的设备侧交接则沿上述两个 runner 路径跟读。</p>
+          <ul class="walkthrough">
+            <li>输出上限与空步看 <code>test_stop_by_max_tokens</code>。测试同时检查最终输出数和累计安排的输入数，能看出是否多排了一轮。 <a href="../tests/v1/core/test_async_scheduler.py">test_async_scheduler.py · 36</a></li>
+            <li>快照与回调顺序看 <code>test_connector_metadata_precedes_async_placeholder_advance</code>。连续调度两轮，connector 依次观察到 <code>P=0</code>、<code>P=1</code>。 <a href="../tests/v1/core/test_async_scheduler.py">test_async_scheduler.py · 148</a></li>
+            <li>复制出同样的旧批次回填场景时，对照 <code>test_kv_pressure_preemption_with_inflight_output</code> 和 <code>test_reset_prefix_cache_with_inflight_output_under_kv_pressure</code>。前者覆盖可交付的旧输出，后者覆盖丢弃后重新调度。 <a href="../tests/v1/core/test_async_scheduler.py">test_async_scheduler.py · 539、602</a></li>
+          </ul>
+        </div>
+      </section>
+
+      <section id="sources">
+        <h2>源码索引</h2>
+        <p class="intro">文件链接指向本地仓库。行号按本页整理时的 checkout 标注，基准提交为 <code>59132476ae</code>，在编辑器中可按函数名或行号定位。</p>
+        <ul class="source-list">
+          <li><span>588–598 批次容量，1625–1702 解析异步调度配置</span><a href="../vllm/config/vllm.py"><code>config/vllm.py</code></a></li>
+          <li><span>164–230 初始化，698–812 批次队列，1612–1687 busy loop</span><a href="../vllm/v1/engine/core.py"><code>v1/engine/core.py</code></a></li>
+          <li><span>677–1729 调度，2203 起回收批次，2677–2697 追加与裁剪</span><a href="../vllm/v1/core/sched/scheduler.py"><code>v1/core/sched/scheduler.py</code></a></li>
+          <li><span>25–57 调度后记账，59–80 输出回调</span><a href="../vllm/v1/core/sched/async_scheduler.py"><code>v1/core/sched/async_scheduler.py</code></a></li>
+          <li><span>161–184 在途计数，295–304 token 数属性</span><a href="../vllm/v1/request.py"><code>v1/request.py</code></a></li>
+          <li><span>41 及 138 请求数据，232 批次数据</span><a href="../vllm/v1/core/sched/output.py"><code>v1/core/sched/output.py</code></a></li>
+          <li><span>1740 Model Runner V1 准备输入，4270 采样</span><a href="../vllm/v1/worker/gpu_model_runner.py"><code>v1/worker/gpu_model_runner.py</code></a></li>
+          <li><span>1383 Model Runner V2 准备输入，2136 采样</span><a href="../vllm/v1/worker/gpu/model_runner.py"><code>v1/worker/gpu/model_runner.py</code></a></li>
+          <li><span>378 申请块，789–799 前缀缓存登记入口</span><a href="../vllm/v1/core/kv_cache_manager.py"><code>v1/core/kv_cache_manager.py</code></a></li>
+          <li><span>36 输出上限，148 connector 快照，539 和 602 抢占</span><a href="../tests/v1/core/test_async_scheduler.py"><code>tests/v1/core/test_async_scheduler.py</code></a></li>
+        </ul>
+        <p class="sources reading-links">
+          <a href="15-vllm-v1-scheduler.md">通用 Scheduler 笔记</a>
+          <a href="16-async-scheduler-schedule-callstack.md">AsyncScheduler 完整调用栈笔记</a>
+        </p>
+      </section>
+    </main>
+  </div>
+</div>
+
+<script>
+  const scenarios = {
+    decode: {
+      prompt: 4,
+      outputs: 2,
+      assumptions: 'Prompt 有 4 个 token，max_tokens=2，首个输出可以正常继续生成。',
+      steps: [
+        {
+          label: '入队', title: '请求入队', c: 0, p: 0, inFlight: 0, drafts: 0, confirmed: 0,
+          description: '4 个 prompt token 已知，模型还未计算它们。这里的 y1、y2 表示接下来两轮的输出位置。',
+          equation: 'T = 4，C = 0，P = 0，I = 0，S = 0',
+        },
+        {
+          label: '调度 A', title: '批次 A 排定最终 Prefill', c: 4, p: 1, inFlight: 4, drafts: 0, confirmed: 0,
+          description: 'A 的输入起点是 0，长度为 4。父类推进 4 个输入位置并记入在途。因为 C 已追上 T，这一批会采样 y1，异步回调先为 y1 占一个位置。',
+          equation: 'C = 0 + 4，I = 0 + 4，P = 0 + 1',
+        },
+        {
+          label: '调度 B', title: 'A 的 token 尚未回填，先排定 B', c: 5, p: 2, inFlight: 5, drafts: 0, confirmed: 0,
+          description: '调度时 T 还只有 4，但 A 的 P 让 B 可以在位置 4 消费一个输入 y1。B 又会采样 y2，于是再加一个输出占位。正常提交后队列暂时是 [B, A]。',
+          equation: 'B 的需求 = T + S + P − C = 4 + 0 + 1 − 4 = 1，I = 4 + 1',
+        },
+        {
+          label: '回填 A', title: 'A 返回真实的 y1', c: 5, p: 1, inFlight: 1, drafts: 0, confirmed: 1,
+          description: '弹出并回收 A 的 4 个输入份额。把 y1 追加到请求，再核销 A 的一个占位。B 仍在途，y2 待回填。此时 C + 2 − P = 6，达到 prompt 长度加 max_tokens，后续跳过这条请求的新计算。',
+          equation: 'I = 5 − 4，T = 4 + 1，P = 2 − 1，C − P = 4',
+        },
+        {
+          label: '回填 B', title: 'B 返回真实的 y2', c: 5, p: 0, inFlight: 0, drafts: 0, confirmed: 2,
+          description: 'B 的输入份额已回收，y2 追加后请求因输出数达到 2 而结束。C = 5 对应 4 个 prompt token 和 y1。y2 仅被采样并交付，它还没有作为输入走前向。',
+          equation: 'I = 1 − 1，T = 5 + 1，P = 1 − 1，C − P = 5',
+        },
+      ],
+    },
+    spec: {
+      prompt: 4,
+      outputs: 4,
+      assumptions: '固定使用两个草稿槽，只观察一批投机验证的记账，略去后续批次。',
+      steps: [
+        {
+          label: '就绪', title: 'y1 已回填，两个草稿槽可用', c: 4, p: 0, inFlight: 0, drafts: 2, confirmed: 1,
+          description: '假设前一批已回填 y1。本批从位置 4 输入 y1 及两个草稿。调度器以 [-1, -1] 表示草稿槽，实际草稿 ID 从 Worker 的设备侧状态取得。',
+          equation: 'T = 5，S = 2，待分配 = 5 + 2 − 4 = 3',
+        },
+        {
+          label: '预记', title: '排定 1 个已知输入和 2 个草稿', c: 7, p: 3, inFlight: 3, drafts: 2, confirmed: 1,
+          description: '三个输入位置进入计算。若草稿全接受，本批会返回两个已验证草稿和额外一次采样，因此 P 加 3。回调还给后续批次重新准备了两个草稿槽。',
+          equation: 'C = 4 + 3，I = 0 + 3，P = 0 + (1 + 2)',
+        },
+        {
+          label: '回滚', title: '回填开始，先撤销 1 个被拒草稿', c: 6, p: 2, inFlight: 0, drafts: 2, confirmed: 1,
+          description: '先扣回这批全部 3 个在途输入。Worker 实际返回两个 token，其中一个是接受的草稿，另一个是拒绝位置的采样。拒绝数为 1，父类先从 C 和 P 各扣 1。',
+          equation: 'I = 3 − 3，接受数 = 2 − 1 = 1，拒绝数 = 2 − 1 = 1，C −= 1，P −= 1',
+        },
+        {
+          label: '回填', title: '同一次回填中写入 2 个真实 token', c: 6, p: 0, inFlight: 0, drafts: 2, confirmed: 3,
+          description: '追加接受的 y2 和采样出的 y3，核销剩下两个占位。这批确认的计算进度到 y2 为止，y3 可作为后续输入。',
+          equation: 'T = 5 + 2，P = 2 − 2，C − P = 6',
+        },
+      ],
+    },
+    prefill: {
+      prompt: 6,
+      outputs: 1,
+      assumptions: '启用分块 Prefill，prompt 长度为 6，每批只分配 3 个输入，max_tokens=1。',
+      steps: [
+        {
+          label: '入队', title: '长 prompt 进入等待队列', c: 0, p: 0, inFlight: 0, drafts: 0, confirmed: 0,
+          description: '6 个 prompt token 已知。首次 schedule() 在 WAITING 循环准入该请求。',
+          equation: 'T = 6，C = 0，P = 0',
+        },
+        {
+          label: '调度 A', title: '调度前 3 个 prompt token', c: 3, p: 0, inFlight: 3, drafts: 0, confirmed: 0,
+          description: 'A 在 WAITING 阶段准入。推进 C 后，is_prefill_chunk 为真。异步回调跳过输出预记，Worker 会给这条请求返回空 token 列表。',
+          equation: 'C = 3 < T + P = 6，I = 0 + 3，P 保持 0',
+        },
+        {
+          label: '调度 B', title: '首块回填前排定剩余 3 个 token', c: 6, p: 1, inFlight: 6, drafts: 0, confirmed: 0,
+          description: 'B 在 RUNNING 阶段排定。起点 C=3 已由 A 的调度后回调推进。B 将 C 推至 6，当前块到达采样位置，于是为首个输出 y1 预记一格。',
+          equation: 'C = 3 + 3，I = 3 + 3，C = T + P 时退出分块状态，随后 P = 0 + 1',
+        },
+        {
+          label: '回收 A', title: '首块返回空 token 列表', c: 6, p: 1, inFlight: 3, drafts: 0, confirmed: 0,
+          description: 'update_from_output() 用 A 记录的输入数扣 I。A 的输出列表为空，故跳过追加 token 的回调。此刻唯一的输出占位来自仍在途的 B。',
+          equation: 'I = 6 − 3，T = 6，C = 6，P = 1',
+        },
+        {
+          label: '回填 B', title: '末块返回首个输出 y1', c: 6, p: 0, inFlight: 0, drafts: 0, confirmed: 1,
+          description: '回收 B 的 3 个输入。父类追加 y1，子类核销一个输出占位。这个请求随后因达到 max_tokens=1 结束。',
+          equation: 'I = 3 − 3，T = 6 + 1，P = 1 − 1，C − P = 6',
+        },
+      ],
+    },
+  };
+
+  const lab = document.querySelector('.lab');
+  const scenarioButtons = lab.querySelectorAll('[data-scenario]');
+  const steps = document.getElementById('steps');
+  const previous = document.getElementById('previous');
+  const next = document.getElementById('next');
+  let scenario = scenarios.decode;
+  let index = 0;
+
+  function renderStep() {
+    const step = scenario.steps[index];
+    const known = scenario.prompt + step.confirmed;
+    const progress = `第 ${index + 1} / ${scenario.steps.length} 步`;
+    document.getElementById('lab-title').textContent = step.title;
+    document.getElementById('lab-description').textContent = step.description;
+    document.getElementById('lab-equation').textContent = step.equation;
+    document.getElementById('lab-progress').textContent = progress;
+    document.getElementById('count-t').textContent = known;
+    document.getElementById('count-c').textContent = step.c;
+    document.getElementById('count-p').textContent = step.p;
+    document.getElementById('count-i').textContent = step.inFlight;
+    document.getElementById('count-s').textContent = step.drafts;
+    document.getElementById('count-kv').textContent = step.c - step.p;
+
+    const tokens = document.createDocumentFragment();
+    for (let position = 0; position < scenario.prompt + scenario.outputs; position++) {
+      const token = document.createElement('li');
+      const isPrompt = position < scenario.prompt;
+      const name = isPrompt ? `p${position + 1}` : `y${position - scenario.prompt + 1}`;
+      const state = position < known ? '' : position < known + step.p ? 'pending' : 'empty';
+      const status = { '': '已知', pending: '待回填', empty: '未预记' }[state];
+      token.className = state ? `token ${state}` : 'token';
+      token.textContent = name;
+      token.setAttribute('aria-label', `${name}，${status}`);
+      tokens.append(token);
+    }
+    document.getElementById('token-strip').replaceChildren(tokens);
+
+    for (const [position, marker] of Array.from(steps.children).entries()) {
+      if (position === index) {
+        marker.setAttribute('aria-current', 'step');
+      } else {
+        marker.removeAttribute('aria-current');
+      }
+    }
+    previous.disabled = index === 0;
+    next.disabled = index === scenario.steps.length - 1;
+    document.getElementById('lab-announcement').textContent =
+      `${progress}，${step.title}。已知 ${known}，输入进度 ${step.c}，输出占位 ${step.p}，在途输入 ${step.inFlight}，草稿槽 ${step.drafts}。`;
+  }
+
+  function selectScenario(name) {
+    scenario = scenarios[name];
+    index = 0;
+    document.getElementById('lab-assumptions').textContent = scenario.assumptions;
+    for (const button of scenarioButtons) {
+      button.setAttribute('aria-pressed', button.dataset.scenario === name);
+    }
+    const markers = scenario.steps.map((step, position) => {
+      const marker = document.createElement('button');
+      marker.type = 'button';
+      marker.className = 'step-marker';
+      marker.textContent = step.label;
+      marker.addEventListener('click', () => {
+        index = position;
+        renderStep();
+      });
+      return marker;
+    });
+    steps.replaceChildren(...markers);
+    renderStep();
+  }
+
+  for (const button of scenarioButtons) {
+    button.addEventListener('click', () => selectScenario(button.dataset.scenario));
+  }
+  previous.addEventListener('click', () => { index -= 1; renderStep(); });
+  next.addEventListener('click', () => { index += 1; renderStep(); });
+  selectScenario('decode');
+  lab.querySelector('.lab-controls').hidden = false;
+  steps.hidden = false;
+  lab.querySelector('.lab-footer').hidden = false;
+
+  const chapters = Array.from(document.querySelectorAll('.toc a'));
+  const sections = chapters.map(link => document.querySelector(link.getAttribute('href')));
+  function updateChapter() {
+    const atBottom = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2;
+    const threshold = Math.min(window.innerHeight * 0.3, 160);
+    const active = atBottom ? sections.at(-1) :
+      sections.findLast(section => section.getBoundingClientRect().top <= threshold);
+    for (const [position, link] of chapters.entries()) {
+      if (sections[position] === active) {
+        link.setAttribute('aria-current', 'location');
+      } else {
+        link.removeAttribute('aria-current');
+      }
+    }
+  }
+  window.addEventListener('scroll', updateChapter, { passive: true });
+  window.addEventListener('resize', updateChapter);
+  updateChapter();
+</script>
+</body>
+</html>
