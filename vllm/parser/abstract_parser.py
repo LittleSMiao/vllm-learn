@@ -881,6 +881,7 @@ class DelegatingParser(Parser):
                     prompt_token_ids
                 )
 
+        # 拼接出 (previous_text + delta_text, previous_token_ids + delta_token_ids) 供后续正则/前缀对比使用。
         current_text, current_token_ids = state.advance(delta_text, delta_token_ids)
         delta_message: DeltaMessage | None = None
         reasoning_transitioned = False

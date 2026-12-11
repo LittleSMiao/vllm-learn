@@ -702,7 +702,7 @@ class OpenAIServingChat(GenerateBaseServing):
                     i = output.index
                     processor = processors[i]
                     parser = processor.parser
-                    if finish_reason_sent[i]:
+                    if finish_reason_sent[i]:  # 跳过该choice已经完成的
                         continue
 
                     self._raise_if_error(output.finish_reason, request_id)
@@ -728,7 +728,7 @@ class OpenAIServingChat(GenerateBaseServing):
                         and not processor.num_output_tokens
                         and output.finish_reason is None
                     ):
-                        # Chunked prefill case, don't return empty chunks
+                        # Chunked prefill case, don't return empty chunks  跳过 prefill
                         continue
 
                     delta_message, finish_reason = processor.step(

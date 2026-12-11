@@ -345,7 +345,7 @@ class OpenAIServingCompletion(GenerateBaseServing):
                 out_logprobs: GenericSequence[dict[int, Logprob] | None] | None
 
                 for output in res.outputs:
-                    i = output.index + prompt_idx * num_choices
+                    i = output.index + prompt_idx * num_choices   # 总的 index
                     finish_reason = output.finish_reason
                     self._raise_if_error(finish_reason, request_id)
 

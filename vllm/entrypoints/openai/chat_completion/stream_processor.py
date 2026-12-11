@@ -44,9 +44,10 @@ class ChatStreamProcessor:
             request, enable_auto_tools=enable_auto_tools, parser_cls=parser_cls
         )
         self.num_output_tokens = 0
-        self.tools_streamed = False
+        self.tools_streamed = False   # 记录是否吐出过 tool_calls，用来在后续决定是否 finish_reason 要改写为tool call
         # Logprobs and token IDs would leak hidden reasoning through decoded
         # logprob tokens or raw IDs, so callers drop both on every chunk.
+        # request.include_reasoning 表示思考输出，而不是思考流程
         self.hide_metadata = parser is not None and not request.include_reasoning
 
     def step(
@@ -74,12 +75,12 @@ class ChatStreamProcessor:
             # Finished without output. Send the final chunk unparsed.
             delta = DeltaMessage()
         elif self.parser is not None:
-            delta = self.parser.parse_delta(
+            delta = self.parser.parse_delta(   # 思考/工具状态机推进
                 delta_text=delta_text,
                 delta_token_ids=delta_token_ids,
                 request=self.request,
                 prompt_token_ids=prompt_token_ids,
-                finished=finish_reason is not None,
+                finished=finish_reason is not None, # 为 True 出发 flush
             )
             if delta is not None and delta.tool_calls:
                 if self.keep_tool_calls:
@@ -95,6 +96,7 @@ class ChatStreamProcessor:
         if delta is not None:
             delta = maybe_filter_parallel_tool_calls(delta, self.request)
         if finish_reason is not None:
+            # 如果正常结束且确实发送过 tools ，那么讲 finish_rason 置为 tool_call
             finish_reason = resolve_finish_reason(
                 finish_reason, self.request, self.tools_streamed
             )

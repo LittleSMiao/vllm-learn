@@ -373,7 +373,7 @@ class OpenAIServingResponses(GenerateBaseServing):
         lora_request = self._maybe_get_adapters(request)
         model_name = self.models.model_name(lora_request)
 
-        render_result = await self._render_resolved_response_inputs(
+        render_result = await self._render_resolved_response_inputs( # 渲染成一个 EngineInput
             request,
             prev_response,
         )
@@ -447,7 +447,7 @@ class OpenAIServingResponses(GenerateBaseServing):
             )
             session_id = self._get_session_id(request, raw_request)
 
-            chat_template_kwargs = self._effective_chat_template_kwargs(request)
+            chat_template_kwargs = self._effective_chat_template_kwargs(request)  # 构造 tool/reasoning 解析器
             response_parser = self._make_response_parser(
                 request, tokenizer, chat_template_kwargs
             )
